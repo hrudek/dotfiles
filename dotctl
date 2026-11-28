@@ -1249,8 +1249,9 @@ sync_t3_settings() {
   fi
 }
 
-# Headless T3 Code hosts list every Git repository directly below ~/code as a
-# project, since the server does not discover them itself. Roots T3 Code
+# Headless T3 Code hosts list this dotfiles repository and every Git
+# repository directly below ~/code as a project, since the server does not
+# discover them itself. Roots T3 Code
 # already knows, including projects removed in the app, are never re-added.
 T3_CODE_DIR="$HOME/code"
 T3_STATE_DB="$HOME/.t3/userdata/statev2.sqlite"
@@ -1264,11 +1265,12 @@ for (r,) in c.execute("select workspace_root from projection_projects"): print(r
 
 sync_t3_projects() {
   local repo known attempt
-  t3_service_wanted && [[ -x "$T3_BIN" ]] && [[ -d "$T3_CODE_DIR" ]] || return 0
+  t3_service_wanted && [[ -x "$T3_BIN" ]] || return 0
   need python3
-  info "Syncing T3 Code projects from $T3_CODE_DIR"
+  info "Syncing T3 Code projects ($REPO and $T3_CODE_DIR)"
   known="$(t3_known_project_roots)" || die "cannot read T3 Code projects from $T3_STATE_DB"
-  for repo in "$T3_CODE_DIR"/*/; do
+  for repo in "$REPO/" "$T3_CODE_DIR"/*/; do
+    [[ -d "$repo" ]] || continue
     repo="${repo%/}"
     [[ -e "$repo/.git" ]] || continue
     if grep -Fxq "$repo" <<< "$known"; then continue; fi
