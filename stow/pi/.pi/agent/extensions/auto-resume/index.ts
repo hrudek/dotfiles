@@ -222,4 +222,8 @@ export function setupAutoResume(pi: ExtensionAPI, deps: Dependencies = { readWin
 	});
 }
 
-export default function (pi: ExtensionAPI) { setupAutoResume(pi); }
+/** Inside T3 Code, T3's own limit recovery and the t3-autopilot skill handle limits; two resumers would race. */
+export default function (pi: ExtensionAPI) {
+	if (process.env.T3CODE_THREAD_ID) return;
+	setupAutoResume(pi);
+}

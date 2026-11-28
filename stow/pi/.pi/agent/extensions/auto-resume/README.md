@@ -2,7 +2,8 @@
 
 Waits out Codex/ChatGPT and `pi-claude-cli` usage limits and automatically
 continues the interrupted task in the same session. Your machine and Pi must stay
-open. Enabled by default in TUI and RPC mode; not in print/JSON mode.
+open. Enabled by default in TUI and RPC mode; not in print/JSON mode. Off inside T3 Code
+(`T3CODE_THREAD_ID` set): there T3's own limit recovery and the t3-autopilot skill handle limits.
 
 ## Usage
 

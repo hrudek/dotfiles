@@ -16,6 +16,9 @@
  * - /fork inherits the parent's title and replaces it after the first complete
  *   answer in the fork, unless the parent's name was set by hand.
  * - /retitle regenerates the title from the current conversation.
+ * - Skills with a fixed role get a fixed name instead (/skill:orchestrator ->
+ *   "Orchestrator - <project>"); like /name, it is never overwritten, and
+ *   /retitle in such a session restores it instead of generating a title.
  *
  * The naming model defaults to the first available entry of PREFERRED_MODELS
  * and can be overridden with PI_AUTO_SESSION_NAME_MODEL=provider/model-id.
@@ -25,7 +28,7 @@
  */
 
 import { readdir, readFile, stat } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
 	buildTranscript,
@@ -53,6 +56,11 @@ const REQUEST_TIMEOUT_MS = 30_000;
 const MAX_OUTPUT_TOKENS = 512;
 /** Failed requests (not "no topic yet") before automatic naming gives up; /retitle is not limited. */
 const MAX_AUTO_FAILURES = 3;
+
+/** Skills whose session always carries this role name, followed by the project. */
+const FIXED_SKILL_NAMES: Readonly<Record<string, string>> = {
+	orchestrator: "Orchestrator",
+};
 
 const OTHER_SESSIONS_MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000;
 const OTHER_SESSIONS_MAX_FILES = 20;
@@ -210,6 +218,16 @@ export default function autoSessionName(pi: ExtensionAPI): void {
 		retitleAfterFork = event.reason === "fork" && isAutoNamed(ctx);
 	});
 
+	pi.on("input", async (event, ctx) => {
+		const skill = /^\/skill:([a-z0-9-]+)(?:\s|$)/.exec(event.text.trimStart())?.[1];
+		const role = skill ? FIXED_SKILL_NAMES[skill] : undefined;
+		if (!role) return { action: "continue" };
+		const name = `${role} - ${await projectName(ctx.cwd)}`;
+		// A title generated meanwhile sees the changed name and is dropped ("renamed meanwhile").
+		if (pi.getSessionName() !== name) pi.setSessionName(name);
+		return { action: "continue" };
+	});
+
 	pi.on("session_shutdown", async () => {
 		clearFallback();
 		generationEpoch++;
@@ -251,11 +269,30 @@ export default function autoSessionName(pi: ExtensionAPI): void {
 	pi.registerCommand("retitle", {
 		description: "Regenerate the short session title from the conversation",
 		handler: async (_args, ctx) => {
+			const role = fixedRole(ctx);
+			if (role) {
+				const name = `${role} - ${await projectName(ctx.cwd)}`;
+				if (name !== pi.getSessionName()) pi.setSessionName(name);
+				ctx.ui.notify(`Session titled: ${name} (fixed for this skill)`, "info");
+				return;
+			}
 			const result = await generate(ctx, true);
 			if (result.ok) ctx.ui.notify(`Session titled: ${result.title}`, "info");
 			else ctx.ui.notify(`No new title: ${result.reason}`, "warning");
 		},
 	});
+}
+
+/** Repo name for a cwd: the folder holding `.bare` (worktree layout) or `.git`, else the cwd's own name. */
+async function projectName(cwd: string): Promise<string> {
+	const exists = (path: string) => stat(path).then(() => true, () => false);
+	for (let dir = cwd; ; dir = dirname(dir)) {
+		if (await exists(join(dir, ".bare"))) return basename(dir);
+		if (await exists(join(dir, ".git"))) {
+			return (await exists(join(dirname(dir), ".bare"))) ? basename(dirname(dir)) : basename(dir);
+		}
+		if (dirname(dir) === dir) return basename(cwd);
+	}
 }
 
 function modelKey(model: Model): string {
@@ -277,6 +314,16 @@ async function requestTitle(ctx: ExtensionContext, model: Model, prompt: string)
 		},
 	);
 	return stream.result();
+}
+
+/** Role name of the first fixed-name skill invoked in this session (expanded as <skill name="…">). */
+function fixedRole(ctx: ExtensionContext): string | undefined {
+	for (const entry of ctx.sessionManager.getBranch()) {
+		if (entry.type !== "message" || (entry.message as { role?: string }).role !== "user") continue;
+		const skill = /<skill name="([^"]+)"/.exec(textOf((entry.message as { content?: unknown }).content))?.[1];
+		if (skill && FIXED_SKILL_NAMES[skill]) return FIXED_SKILL_NAMES[skill];
+	}
+	return undefined;
 }
 
 function collectMessages(ctx: ExtensionContext): TranscriptMessage[] {
