@@ -305,6 +305,14 @@ Claude subscription usage. Claude Code rewrites `settings.json` itself, so
 `packages/claude-settings.json` into it with `jq` (theme, status line,
 experimental Code Mode). It also adds the `executor` MCP server at user scope.
 
+The tools layer installs the T3 Code CLI (`t3`) with the official installer
+from `t3.codes` when `~/.local/bin/t3` is missing; `update` runs `t3 update`,
+which asks before restarting a running service. On Omarchy the desktop app
+provides `t3` itself and is left alone. On Debian and bare-metal Ubuntu with
+systemd, `t3 service install` also sets it up as a user service, and lingering
+is enabled so it starts at boot without a login. Remote access is chosen once
+by hand with `t3 up`, because it signs in interactively.
+
 `dotctl apply --only integrations` publishes the T3 Code themes in
 `packages/t3-themes/` (Catppuccin Macchiato) into `~/.t3/userdata/themes/`.
 They are copied, not stowed, because T3 Code ignores symlinked theme files. Select it under Settings → Appearance, or switch all

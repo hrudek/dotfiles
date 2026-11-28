@@ -1092,6 +1092,68 @@ tools_layer() {
   elif [[ "$(platform)" == *-wsl ]]; then
     ensure_windows_herdr_wsl_prompt
   fi
+  if [[ "$(platform)" != windows ]]; then ensure_t3 "${1:-apply}"; fi
+}
+
+# T3 Code. The desktop app (Omarchy) writes its own t3 launcher, which is left
+# alone; elsewhere the official installer puts the CLI into ~/.local/bin.
+# Headless Linux (Debian, bare-metal Ubuntu) also runs it as a background
+# service, so phones and other devices can always reach it.
+T3_BIN="$HOME/.local/bin/t3"
+
+t3_from_desktop_app() {
+  local target
+  target="$(readlink -f "$T3_BIN" 2>/dev/null || true)"
+  [[ -f "$target" ]] && grep -q "runs the desktop app's bundled t3 CLI" "$target" 2>/dev/null
+}
+
+t3_service_wanted() {
+  case "$(platform)" in debian|ubuntu) [[ -d /run/systemd/system ]] ;; *) return 1 ;; esac
+}
+
+t3_service_installed() {
+  "$T3_BIN" service status 2>/dev/null | grep -q 'Status:' &&
+    ! "$T3_BIN" service status 2>/dev/null | grep -q 'Status: not installed'
+}
+
+ensure_t3() {
+  local mode="${1:-apply}" installer
+  if [[ ! -e "$T3_BIN" && ! -L "$T3_BIN" ]]; then
+    info "Installing the T3 Code CLI from t3.codes"
+    if $DRY_RUN; then
+      info "Would download and run the official T3 Code installer"
+    else
+      installer="$(mktemp)"
+      if ! curl -fsSL --retry 2 --connect-timeout 10 --max-time 60 https://t3.codes/install.sh -o "$installer" || ! sh "$installer"; then
+        rm -f "$installer"
+        die "failed to install the T3 Code CLI"
+      fi
+      rm -f "$installer"
+      [[ -x "$T3_BIN" ]] || die "T3 Code installer did not create $T3_BIN"
+    fi
+  elif t3_from_desktop_app; then
+    ok "T3 Code CLI is provided by the desktop app"
+  elif [[ "$mode" == update ]]; then
+    # Without --yes a running service is only restarted after asking.
+    info "Updating the T3 Code CLI"
+    run "$T3_BIN" update
+  else
+    ok "T3 Code CLI is installed"
+  fi
+
+  t3_service_wanted || return 0
+  if $DRY_RUN && [[ ! -x "$T3_BIN" ]]; then
+    info "Would install the T3 Code background service"
+  elif t3_service_installed; then
+    ok "T3 Code background service is installed"
+  else
+    info "Installing the T3 Code background service"
+    run "$T3_BIN" service install
+    # User services stop at logout unless lingering is enabled.
+    if ! loginctl show-user "$(id -un)" -p Linger 2>/dev/null | grep -q 'Linger=yes'; then
+      run sudo loginctl enable-linger "$(id -un)"
+    fi
+  fi
 }
 
 herdr_plugins_file() {
@@ -1540,6 +1602,16 @@ EOF
     fi
   else
     check_fail "herdr is missing"
+  fi
+  if [[ "$p" != windows ]]; then
+    if [[ -x "$T3_BIN" ]]; then check_ok "T3 Code CLI is installed"; else check_fail "T3 Code CLI is missing (run: dotctl apply --only tools)"; fi
+    if t3_service_wanted; then
+      if [[ -x "$T3_BIN" ]] && t3_service_installed; then
+        check_ok "T3 Code background service is installed"
+      else
+        check_fail "T3 Code background service is missing (run: dotctl apply --only tools)"
+      fi
+    fi
   fi
   if [[ "$p" != windows ]]; then
     if mise --cd "$REPO" exec -- az extension show --name virtual-network-manager >/dev/null 2>&1; then
