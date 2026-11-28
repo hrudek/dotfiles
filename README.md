@@ -295,6 +295,11 @@ Claude subscription usage. Claude Code rewrites `settings.json` itself, so
 `packages/claude-settings.json` into it with `jq` (theme, status line,
 experimental Code Mode). It also adds the `executor` MCP server at user scope.
 
+`dotctl apply --only integrations` publishes the T3 Code themes in
+`packages/t3-themes/` (Catppuccin Macchiato) into `~/.t3/userdata/themes/`.
+They are copied, not stowed, because T3 Code ignores symlinked theme files. Select it under Settings → Appearance, or switch all
+clients of this machine's server with `t3 theme set catppuccin-macchiato`.
+
 Azure DevOps over HTTPS is not configured. In the rare case it is still needed
 from WSL, use Windows Git, which ships Git Credential Manager and signs in with
 the company SSO in the browser:

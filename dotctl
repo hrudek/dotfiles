@@ -1115,6 +1115,22 @@ sync_claude() {
   fi
 }
 
+# T3 Code ignores symlinked theme files, so the themes are copied instead of
+# stowed. Each file is written to a temporary name and renamed into place so
+# clients never read a partial theme.
+T3_THEMES="$HOME/.t3/userdata/themes"
+
+sync_t3_themes() {
+  local theme
+  info "Syncing T3 Code themes"
+  run mkdir -p "$T3_THEMES"
+  for theme in "$REPO"/packages/t3-themes/*.json; do
+    [[ -e "$theme" ]] || continue
+    run cp -- "$theme" "$T3_THEMES/.$(basename "$theme").tmp"
+    run mv -f -- "$T3_THEMES/.$(basename "$theme").tmp" "$T3_THEMES/$(basename "$theme")"
+  done
+}
+
 sync_integrations() {
   local source integration plugin_file workdir
   need mise
@@ -1138,6 +1154,7 @@ sync_integrations() {
   # duplicates the entry in ~/.pi/agent/settings.json.
   while IFS= read -r source; do run mise exec --cd "$workdir" -- pi install "$source"; done < <(load_list "$REPO/packages/pi-packages.txt")
   sync_claude
+  sync_t3_themes
   if [[ "$(platform)" != windows ]]; then
     if command -v az >/dev/null 2>&1 || $DRY_RUN; then
       run mise run --cd "$REPO" azure:extensions
