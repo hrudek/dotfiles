@@ -302,14 +302,16 @@ otherwise unmanaged `~/.ssh/config` (backup: `config.dotctl-backup.<time>`).
   The user service `dotctl-op-ssh-agent` runs an ssh-agent at
   `$XDG_RUNTIME_DIR/op-ssh-agent.sock` and loads all SSH keys of the vault
   into memory at start (and on every dotctl run); lingering keeps it running.
-  The service account only serves dotctl and the agent. For your own `op`
-  use, dotctl also adds your personal account (`op account add --address
-  my.1password.eu`: email, Secret Key, password, once per machine). The
-  `op` wrapper from `stow/1password` (`~/.local/bin/op`) then signs in on
-  demand: the first call asks for your password, and the session is shared by
-  all shells and agents until 30 idle minutes pass or the machine reboots. So
-  `op` has the same access (all vaults, read and write) as on a desktop; on
-  machines with the app the wrapper simply runs the real `op`.
+  For full access, dotctl also adds your personal account (`op account add
+  --address my.1password.eu`: email, Secret Key, password, once per machine).
+  The `op` wrapper from `stow/1password` (`~/.local/bin/op`) picks the account
+  per call: while you are signed in, your personal account; otherwise the
+  service account whenever it suffices (`op read`/`run`/`inject` with
+  `op://Dev Keys/...` references, `item`/`document get|list` in Dev Keys; a
+  get without `--vault` tries it first). Everything else (writes, other
+  vaults, lists across vaults) asks for your password once; the session is
+  shared by all shells and agents until 30 idle minutes pass or the machine
+  reboots. On machines with the app the wrapper simply runs the real `op`.
 - *WSL*: skipped; use the Windows app (`op.exe`, its SSH agent).
 
 Then dotctl:
