@@ -3,7 +3,8 @@
 # Usage: runs.sh [repo-name]   (default: the repo of $PWD; for a .bare layout the folder holding .bare)
 # TSV: task-folder  status  alive  tab  root-pane  goal
 #   status: from resume.md "Status:" (running|paused|done); legacy runs: done if report.md exists, else unknown
-#   alive:  yes if the root pane still hosts an agent, no otherwise, - when no pane is recorded
+#   alive:  yes if the root pane still hosts an agent, no otherwise, - when no pane is recorded;
+#           stalled if status is running or starting but the root is idle/done (its turn ended, nothing wakes it)
 set -uo pipefail
 repo=${1:-}
 if [[ -z $repo ]]; then
@@ -22,7 +23,10 @@ for d in "$base"/*/; do
 	tab=$(field Tab "$d/resume.md"); pane=$(field 'Root pane' "$d/resume.md")
 	alive=-
 	if [[ -n $pane ]]; then
-		herdr agent get "$pane" 2>/dev/null | jq -e '.result.agent' >/dev/null 2>&1 && alive=yes || alive=no
+		as=$(herdr agent get "$pane" 2>/dev/null | jq -r '.result.agent // empty | .agent_status // "unknown"' 2>/dev/null)
+		if [[ -z $as ]]; then alive=no
+		elif [[ $st =~ ^(running|starting)$ && $as =~ ^(idle|done)$ ]]; then alive=stalled
+		else alive=yes; fi
 	fi
 	goal=$(field Goal "$d/PLAN.md"); [[ -n $goal ]] || goal=$(head -c 120 "$d/BRIEF.md" 2>/dev/null | tr '\n' ' ')
 	printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$d" "$st" "$alive" "${tab:--}" "${pane:--}" "${goal:0:120}"

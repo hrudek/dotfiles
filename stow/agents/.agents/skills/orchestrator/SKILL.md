@@ -29,14 +29,19 @@ Split the message into tasks. For each, pick one:
 Several independent tasks that belong together (one feature area) go into one new run, not one run each.
 
 - **Forward:** write the task verbatim (plus any context the operator gave) to a temp file, `scripts/forward.sh <task-folder> <file>`. Exit 3 (root gone): start a pickup (below), but only if `runs.sh` shows `alive=no`; with `alive=-` (an older run that recorded no pane) find its root with `herdr agent list` (cwd, title) and prompt it directly, or ask the operator. Never start a second root for a run that may still be alive. Exit 4: the item is stored, but the root is blocked on a question; read its pane and tell the operator.
-- **New run:** pick a short slug (`[a-z0-9-]`, it names the tab and the folder), write the operator's words verbatim to a temp file, `scripts/start-run.sh <repo-checkout> <slug> <file>`. Use the checkout this tab works in (`$PWD`; the main worktree in a `.bare` repo). The run gets its own tab; you keep focus.
-- **Pickup** of a run whose root is gone (`alive=no`, status `running` or `paused`): open its tab again if it is missing (`herdr tab create --workspace "$HERDR_WORKSPACE_ID" --cwd <checkout> --label <slug> --no-focus`), start `herdr agent start <tag>-root --kind pi --pane <pane> -- --model pi-claude-cli/claude-opus-5-5:medium`, prompt `/skill:autopilot <task-folder>`. Autopilot resumes from its files and rewrites `resume.md` with the new pane.
+- **`alive=stalled`** (status `running` or `starting`, root idle): status `starting` means the start prompt never arrived; resend `herdr agent prompt <pane> "/skill:autopilot <task>" --wait --until working --until blocked --timeout 15000`. Otherwise read its pane (`herdr agent read <pane> --lines 40`). A question to the operator: tell the operator. Otherwise its turn ended mid-run; forward "continue: handle what ended, then `wait-any.sh` on everything pending".
+- **New run:** pick a short slug (`[a-z0-9-]`, it names the tab and the folder), write the operator's words verbatim to a temp file, `scripts/start-run.sh <repo-checkout> <slug> <file>`. Use the checkout this tab works in (`$PWD`; the main worktree in a `.bare` repo). The run gets its own tab; you keep focus. Exit 4: the root never started its turn; read its pane and resend as for `stalled`, never report the run as running before that.
+- **Pickup** of a run whose root is gone (`alive=no`, status `running` or `paused`): open its tab again if it is missing (`herdr tab create --workspace "$HERDR_WORKSPACE_ID" --cwd <checkout> --label <slug> --no-focus`), start `../autopilot/scripts/start-agent.sh <tag>-root <pane> "/skill:autopilot <task-folder>" -- --model pi-claude-cli/claude-opus-5-5:medium` (exit 4: read the pane, report it). Autopilot resumes from its files and rewrites `resume.md` with the new pane.
 
 ## 3. Reply
 
 One line per task: what it was, where it went (new run `<slug>` in tab `<tab>`, or forwarded to `<slug>`), nothing else. Then stop and wait for the operator.
 
-## Housekeeping on request
+## Finished runs
 
-- "räum auf": for runs with status `done` whose report the operator has seen, close their tab (`herdr tab close <tab>`). Never close a tab of a run that is not `done`, and never your own.
+A run closes its own tab when it is done, so an open run tab means work in progress or a paused run that needs the operator. Finished runs stay readable in their task folder:
+
+- "Wie lief X?", "fass die letzten Läufe zusammen": `runs.sh`, then `report.md` (and `decisions.tsv` for details) of the runs asked about; answer in the operator's requested shape.
+- "Öffne die Session von X zum Lesen": new tab labelled `<slug>-read` (`herdr tab create --workspace "$HERDR_WORKSPACE_ID" --cwd <checkout> --label <slug>-read --focus`), then `herdr pane run <pane> "pi --session <task>/sessions/root.jsonl"`. That reopens the root's conversation; tell the operator it is a live session, a message there resumes work.
+- "räum auf": close tabs of runs whose status is `done` but whose tab is still open (closing failed or the run was started without the orchestrator), and `-read` tabs. Never a tab of a run that is not `done`, never your own.
 - Worktrees and branches are cleaned by each run (`../autopilot/scripts/cleanup.sh`); run it yourself only when asked.

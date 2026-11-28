@@ -21,7 +21,8 @@ mkdir -p "$task"
 cp "$brief" "$task/BRIEF.md"
 tab=$(herdr tab create --workspace "$HERDR_WORKSPACE_ID" --cwd "$dir" --label "$slug" --no-focus)
 tab_id=$(jq -r '.result.tab.tab_id' <<<"$tab") pane=$(jq -r '.result.root_pane.pane_id' <<<"$tab")
-printf 'Status: starting\nTab: %s\nRoot pane: %s\nTag: %s\n' "$tab_id" "$pane" "$tag" >"$task/resume.md"
-herdr agent start "$tag-root" --kind pi --pane "$pane" -- --model "$model" >/dev/null
-herdr agent prompt "$pane" "/skill:autopilot $task" >/dev/null
+printf 'Status: starting\nTab: %s\nRoot pane: %s\nTag: %s\nClose tab: yes\n' "$tab_id" "$pane" "$tag" >"$task/resume.md"
+# first prompt as pi's launch argument (startup notices cannot swallow it), turn start confirmed
+"$(dirname "$(realpath "$0")")/../../autopilot/scripts/start-agent.sh" "$tag-root" "$pane" "/skill:autopilot $task" -- --model "$model" ||
+	{ echo "root $pane never started its turn; read it: herdr agent read $pane --lines 40" >&2; exit 4; }
 printf 'task %s\ntab %s\nroot %s (%s-root)\n' "$task" "$tab_id" "$pane" "$tag"
