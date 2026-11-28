@@ -318,7 +318,10 @@ by hand with `t3 up`, because it signs in interactively.
 
 `dotctl apply --only integrations` publishes the T3 Code themes in
 `packages/t3-themes/` (Catppuccin Macchiato) into `~/.t3/userdata/themes/`.
-They are copied, not stowed, because T3 Code ignores symlinked theme files. Select it under Settings → Appearance, or switch all
+It also merges `packages/t3-settings.json` into `~/.t3/userdata/settings.json`
+(enables the Pi provider, which T3 Code leaves off without an explicit entry)
+and restarts the background service when that changes. The themes are copied,
+not stowed, because T3 Code ignores symlinked theme files. Select it under Settings → Appearance, or switch all
 clients of this machine's server with `t3 theme set catppuccin-macchiato`.
 
 Azure DevOps over HTTPS is not configured. In the rare case it is still needed

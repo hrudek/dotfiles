@@ -1220,6 +1220,35 @@ sync_claude() {
   fi
 }
 
+# T3 Code writes ~/.t3/userdata/settings.json itself, so the managed keys are
+# merged in. Without an explicit entry the Pi provider stays disabled.
+T3_SETTINGS="$HOME/.t3/userdata/settings.json"
+
+sync_t3_settings() {
+  local managed="$REPO/packages/t3-settings.json" merged current='{}'
+  info "Syncing T3 Code settings"
+  if ! command -v jq >/dev/null 2>&1; then
+    warn "jq is missing; skipping T3 Code settings"
+    return
+  fi
+  [[ -s "$T3_SETTINGS" ]] && current="$(<"$T3_SETTINGS")"
+  merged="$(jq -s '.[0] * .[1]' <(printf '%s\n' "$current") "$managed")" || die "cannot merge $managed into $T3_SETTINGS"
+  if [[ "$(jq -S . <<< "$current")" == "$(jq -S . <<< "$merged")" ]]; then
+    ok "T3 Code settings match the repository"
+    return
+  fi
+  if $DRY_RUN; then
+    show_cmd jq -s '.[0] * .[1]' "$T3_SETTINGS" "$managed"
+    return
+  fi
+  mkdir -p "${T3_SETTINGS%/*}"
+  printf '%s\n' "$merged" > "$T3_SETTINGS.tmp" && mv -f "$T3_SETTINGS.tmp" "$T3_SETTINGS"
+  # The background service reads its settings at startup.
+  if t3_service_wanted && [[ -x "$T3_BIN" ]] && t3_service_installed; then
+    run systemctl --user restart t3code.service
+  fi
+}
+
 # T3 Code ignores symlinked theme files, so the themes are copied instead of
 # stowed. Each file is written to a temporary name and renamed into place so
 # clients never read a partial theme.
@@ -1260,6 +1289,7 @@ sync_integrations() {
   while IFS= read -r source; do run mise exec --cd "$workdir" -- pi install "$source"; done < <(load_list "$REPO/packages/pi-packages.txt")
   sync_claude
   sync_t3_themes
+  sync_t3_settings
   if [[ "$(platform)" != windows ]]; then
     # Ask mise: on a fresh machine its tools are not yet on PATH.
     if mise --cd "$REPO" which az >/dev/null 2>&1 || $DRY_RUN; then
