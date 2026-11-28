@@ -1249,6 +1249,39 @@ sync_t3_settings() {
   fi
 }
 
+# Headless T3 Code hosts list every Git repository directly below ~/code as a
+# project, since the server does not discover them itself. Roots T3 Code
+# already knows, including projects removed in the app, are never re-added.
+T3_CODE_DIR="$HOME/code"
+T3_STATE_DB="$HOME/.t3/userdata/statev2.sqlite"
+
+t3_known_project_roots() {
+  [[ -f "$T3_STATE_DB" ]] || return 0
+  python3 -I -c 'import sqlite3,sys
+c=sqlite3.connect("file:"+sys.argv[1]+"?mode=ro",uri=True)
+for (r,) in c.execute("select workspace_root from projection_projects"): print(r)' "$T3_STATE_DB"
+}
+
+sync_t3_projects() {
+  local repo known attempt
+  t3_service_wanted && [[ -x "$T3_BIN" ]] && [[ -d "$T3_CODE_DIR" ]] || return 0
+  need python3
+  info "Syncing T3 Code projects from $T3_CODE_DIR"
+  known="$(t3_known_project_roots)" || die "cannot read T3 Code projects from $T3_STATE_DB"
+  for repo in "$T3_CODE_DIR"/*/; do
+    repo="${repo%/}"
+    [[ -e "$repo/.git" ]] || continue
+    if grep -Fxq "$repo" <<< "$known"; then continue; fi
+    if $DRY_RUN; then show_cmd "$T3_BIN" project add "$repo"; continue; fi
+    # The server may still be starting after a settings restart.
+    for attempt in 1 2 3 4 5 6; do
+      "$T3_BIN" project add "$repo" >/dev/null 2>&1 && { ok "T3 Code project added: $repo"; continue 2; }
+      sleep 5
+    done
+    warn "could not add T3 Code project $repo (is t3code.service running?)"
+  done
+}
+
 # T3 Code ignores symlinked theme files, so the themes are copied instead of
 # stowed. Each file is written to a temporary name and renamed into place so
 # clients never read a partial theme.
@@ -1290,6 +1323,7 @@ sync_integrations() {
   sync_claude
   sync_t3_themes
   sync_t3_settings
+  sync_t3_projects
   if [[ "$(platform)" != windows ]]; then
     # Ask mise: on a fresh machine its tools are not yet on PATH.
     if mise --cd "$REPO" which az >/dev/null 2>&1 || $DRY_RUN; then
