@@ -601,9 +601,14 @@ system_layer() {
   info "System prerequisites ($p)"
   case "$p" in
     windows) windows_prerequisites "$mode" ;;
-    ubuntu|debian)
+    ubuntu)
       ubuntu_prerequisites
       apt_docker
+      ;;
+    debian)
+      ubuntu_prerequisites
+      apt_docker
+      ensure_fish_login_shell
       ;;
     ubuntu-wsl)
       ubuntu_prerequisites
@@ -1448,6 +1453,7 @@ EOF
         doctor_fish_login_shell
         doctor_herdr_wsl_bridge
       fi
+      [[ "$p" == debian ]] && doctor_fish_login_shell
       ;;
     omarchy)
       while IFS= read -r package; do

@@ -29,7 +29,8 @@ activate its `z` command automatically in new shell sessions.
 
 ### Debian and Raspberry Pi OS
 
-Bootstrap exactly as on Ubuntu. Debian is detected from `ID=debian` in
+Bootstrap exactly as on Ubuntu, but Fish also becomes the default login shell
+(as on Ubuntu-WSL). Debian is detected from `ID=debian` in
 `/etc/os-release`, which 64-bit Raspberry Pi OS also reports. It uses the same
 `packages/ubuntu-essential.txt` and Docker's official Debian APT repository;
 everything else matches bare-metal Ubuntu. 32-bit Raspberry Pi OS
