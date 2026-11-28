@@ -1,53 +1,170 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Managed by dotctl (stow/1password). Wrapper around the 1Password CLI.
 #
-# Desktops (1Password app installed) and service account runs use op as is.
-# On machines without the app (servers, the Raspberry Pi) it signs in your
-# personal account on demand, so op has the same access as on a desktop: the
-# first call asks for your account password (once per machine also for email
-# and Secret Key). The session is shared by all shells through
-# $XDG_RUNTIME_DIR and ends after 30 idle minutes or a reboot.
+# Desktops (1Password app installed) and explicit service account runs use op
+# as is. On machines without the app (servers, the Raspberry Pi) each call
+# picks an account:
+#   1. signed in with your personal account: use it (full access, no prompt);
+#   2. otherwise the read-only service account of dotctl, when it covers the
+#      call (reading items, documents, op:// references of its vaults);
+#   3. everything else (writes, other vaults, lists across vaults) signs in
+#      your personal account: password prompt, once per machine also email
+#      and Secret Key. The session is shared by all shells through
+#      $XDG_RUNTIME_DIR and ends after 30 idle minutes or a reboot.
 set -u
 
 self="$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")"
 real=""
-old_ifs="$IFS"; IFS=:
-for dir in $PATH; do
-  [ -n "$dir" ] && [ -x "$dir/op" ] || continue
-  [ "$(readlink -f "$dir/op" 2>/dev/null)" = "$self" ] && continue
+IFS=: read -ra path_dirs <<<"$PATH"
+for dir in "${path_dirs[@]}"; do
+  [[ -n "$dir" && -x "$dir/op" && "$(readlink -f "$dir/op" 2>/dev/null)" != "$self" ]] || continue
   real="$dir/op"; break
 done
-IFS="$old_ifs"
-if [ -z "$real" ]; then
+if [[ -z "$real" ]]; then
   echo "op: 1Password CLI not found (run: dotctl apply --only system)" >&2
   exit 127
 fi
 
-[ -n "${OP_SERVICE_ACCOUNT_TOKEN:-}" ] && exec "$real" "$@"
-if [ -x /opt/1Password/1password ] || command -v 1password >/dev/null 2>&1; then exec "$real" "$@"; fi
+[[ -n "${OP_SERVICE_ACCOUNT_TOKEN:-}" ]] && exec "$real" "$@"
+if [[ -x /opt/1Password/1password ]] || command -v 1password >/dev/null 2>&1; then exec "$real" "$@"; fi
 for arg in "$@"; do
   case "$arg" in --session|--session=*|--account|--account=*) exec "$real" "$@" ;; esac
 done
+
+sa_env="${XDG_CONFIG_HOME:-$HOME/.config}/op/service-account.env"
+sa_vaults="${XDG_CONFIG_HOME:-$HOME/.config}/op/service-account.vaults"
+session_file="${XDG_RUNTIME_DIR:-/tmp}/op-session-$(id -u)"
+
+personal_token() {
+  local token
+  [[ -r "$session_file" ]] || return 1
+  token="$(<"$session_file")"
+  [[ -n "$token" ]] && "$real" whoami --session "$token" >/dev/null 2>&1 && printf '%s' "$token"
+}
+
+run_personal() {
+  local token reason="${1:-}"; shift
+  if token="$(personal_token)"; then exec "$real" --session "$token" "$@"; fi
+  # Signing in needs a terminal; without one (scripts, agents) op reports
+  # that it is not signed in.
+  if ! { : </dev/tty; } 2>/dev/null; then exec "$real" "$@"; fi
+  [[ -n "$reason" ]] && echo "op: $reason" >&2
+  if [[ -z "$("$real" account list 2>/dev/null)" ]]; then
+    echo "op: adding your 1Password account to this machine (once): email, Secret Key, password" >&2
+    token="$("$real" account add --address "${OP_ACCOUNT_ADDRESS:-my.1password.eu}" --signin --raw </dev/tty)" || exit 1
+  else
+    echo "op: signing in to 1Password (the session lasts until 30 idle minutes)" >&2
+    token="$("$real" signin --raw </dev/tty)" || exit 1
+  fi
+  (umask 077; printf '%s' "$token" > "$session_file")
+  exec "$real" --session "$token" "$@"
+}
+
+sa_token() { sed -n 's/^OP_SERVICE_ACCOUNT_TOKEN=//p' "$sa_env"; }
+
+# Vaults of the service account: "<id>\t<lowercase name>" per line (dotctl).
+sa_covers() {
+  local vault
+  vault="$(tr '[:upper:]' '[:lower:]' <<<"$1")"
+  [[ -r "$sa_vaults" ]] && awk -F'\t' -v v="$vault" '$1 == v || $2 == v { found = 1 } END { exit !found }' "$sa_vaults"
+}
+
+# Vault names of op:// references in the given text.
+ref_vaults() { grep -oE 'op://[^/]+/' <<<"$1" | sed 's|^op://||; s|/$||' | sort -u; }
+
+all_covered() {
+  local vault
+  while IFS= read -r vault; do
+    [[ -z "$vault" ]] && continue
+    sa_covers "$vault" || return 1
+  done <<<"$1"
+}
+
 case "${1:-}" in
   ''|signin|signout|account|update|completion|help|--version|--help|-h) exec "$real" "$@" ;;
 esac
+# Without a service account there is only the personal account.
+[[ -r "$sa_env" ]] || run_personal "" "$@"
+# Already signed in: the personal account can do everything.
+if token="$(personal_token)"; then exec "$real" --session "$token" "$@"; fi
 
-session_file="${XDG_RUNTIME_DIR:-/tmp}/op-session-$(id -u)"
-token=""
-[ -r "$session_file" ] && token="$(cat "$session_file")"
-if [ -n "$token" ] && "$real" whoami --session "$token" >/dev/null 2>&1; then
-  exec "$real" --session "$token" "$@"
-fi
+# Parse the call: subcommand words, --vault values, op:// references.
+words=() vaults=() refs="" env_files=() in_file="" stdin_dash=false i=0
+args=("$@")
+while ((i < ${#args[@]})); do
+  arg="${args[i]}"
+  case "$arg" in
+    --) break ;;
+    --vault) vaults+=("${args[i+1]:-}"); i=$((i + 2)); continue ;;
+    --vault=*) vaults+=("${arg#--vault=}") ;;
+    --env-file) env_files+=("${args[i+1]:-}"); i=$((i + 2)); continue ;;
+    --env-file=*) env_files+=("${arg#--env-file=}") ;;
+    -i|--in-file) in_file="${args[i+1]:-}"; i=$((i + 2)); continue ;;
+    --in-file=*) in_file="${arg#--in-file=}" ;;
+    --format|--encoding|--config|--out-file|-o|--file-name|--fields|--categories|--tags|--title)
+      i=$((i + 2)); continue ;;
+    -) stdin_dash=true ;;
+    -*) ;;
+    *) words+=("$arg") ;;
+  esac
+  [[ "$arg" == *op://* ]] && refs+="$arg"$'\n'
+  i=$((i + 1))
+done
 
-# Signing in needs a terminal; without one (scripts, agents) op reports
-# that it is not signed in.
-if ! { : </dev/tty; } 2>/dev/null; then exec "$real" "$@"; fi
-if [ -z "$("$real" account list 2>/dev/null)" ]; then
-  echo "op: adding your 1Password account to this machine (once): email, Secret Key, password" >&2
-  token="$("$real" account add --address "${OP_ACCOUNT_ADDRESS:-my.1password.eu}" --signin --raw </dev/tty)" || exit 1
-else
-  echo "op: signing in to 1Password (the session lasts until 30 idle minutes)" >&2
-  token="$("$real" signin --raw </dev/tty)" || exit 1
-fi
-(umask 077; printf '%s' "$token" > "$session_file")
-exec "$real" --session "$token" "$@"
+use_sa() { OP_SERVICE_ACCOUNT_TOKEN="$(sa_token)" exec "$real" "$@"; }
+need_personal() { run_personal "this needs your personal account (the service account cannot do it)" "$@"; }
+vaults_covered() {
+  local vault
+  ((${#vaults[@]})) || return 1
+  for vault in "${vaults[@]}"; do sa_covers "$vault" || return 1; done
+}
+
+case "${words[0]:-} ${words[1]:-}" in
+  "read "*)
+    [[ -n "$refs" ]] && all_covered "$(ref_vaults "$refs")" && use_sa "$@"
+    need_personal "$@" ;;
+  "inject "*)
+    if [[ -n "$in_file" ]]; then
+      template="$(cat -- "$in_file" 2>/dev/null)"
+    elif [[ ! -t 0 ]]; then
+      # Buffer the template so it can be checked and then fed to op.
+      template="$(cat; printf x)"; template="${template%x}"
+      exec 0< <(printf '%s' "$template")
+    else
+      template=""
+    fi
+    all_covered "$(ref_vaults "$template")" && use_sa "$@"
+    need_personal "$@" ;;
+  "run "*)
+    text="$(env)"
+    for file in "${env_files[@]}"; do text+=$'\n'"$(cat -- "$file" 2>/dev/null)"; done
+    if all_covered "$(ref_vaults "$text")"; then
+      # The child must not inherit the service account token.
+      new=() inserted=false
+      for arg in "$@"; do
+        new+=("$arg")
+        if [[ "$arg" == -- ]] && ! $inserted; then new+=(env -u OP_SERVICE_ACCOUNT_TOKEN); inserted=true; fi
+      done
+      use_sa "${new[@]}"
+    fi
+    need_personal "$@" ;;
+  "item get"|"document get")
+    vaults_covered && use_sa "$@"
+    ((${#vaults[@]})) && need_personal "$@"
+    $stdin_dash && need_personal "$@"
+    # No vault given: try the service account, fall back if it cannot see it.
+    err="$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/op-err.XXXXXX")"
+    trap 'rm -f -- "$err"' EXIT
+    OP_SERVICE_ACCOUNT_TOKEN="$(sa_token)" "$real" "$@" 2>"$err" && exit 0
+    status=$?
+    if grep -qiE "isn't an item|isn't a document|not found|no item|more than one|permission|not authorized" "$err"; then
+      rm -f -- "$err"; trap - EXIT
+      need_personal "$@"
+    fi
+    cat -- "$err" >&2
+    exit "$status" ;;
+  "item list"|"item ls"|"document list"|"document ls")
+    vaults_covered && use_sa "$@"
+    need_personal "$@" ;;
+  *) need_personal "$@" ;;
+esac

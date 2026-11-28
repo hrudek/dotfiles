@@ -1452,6 +1452,8 @@ sync_integrations() {
 # with the vault's SSH keys at start (keys never touch the disk).
 OP_VAULT="Dev Keys"
 OP_SA_ENV="$HOME/.config/op/service-account.env"
+# Vaults the service account can read, for the op wrapper (stow/1password).
+OP_SA_VAULTS="$HOME/.config/op/service-account.vaults"
 OP_STATE_DIR="$HOME/.local/state/dotctl/1password"
 OP_SSH_PUB_DIR="$HOME/.ssh/1password"
 OP_DESKTOP_SOCK="$HOME/.1password/agent.sock"
@@ -1816,6 +1818,12 @@ rm $OP_SA_ENV
 dotctl apply --only secrets"
     fi
     return
+  fi
+  if [[ -f "$OP_SA_ENV" ]] && ! $DRY_RUN; then
+    local vaults
+    if vaults="$(op_cli vault list --format json | jq -r '.[] | [.id, (.name | ascii_downcase)] | @tsv')"; then
+      (umask 077; printf '%s\n' "$vaults" > "$OP_SA_VAULTS")
+    fi
   fi
   op_export_public_keys || return 0
   op_sync_files
