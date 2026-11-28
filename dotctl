@@ -1468,6 +1468,21 @@ OP_REQUIRED_SETTINGS=(
   "sshAgent.enabled|Settings > Developer > Use the SSH agent"
 )
 
+# The real CLI, skipping the stow/1password wrapper in ~/.local/bin.
+OP_WRAPPER="$STOW_DIR/1password/.local/bin/op"
+op_real() {
+  local dir wrapper
+  local -a dirs=()
+  wrapper="$(readlink -f "$OP_WRAPPER")"
+  IFS=: read -ra dirs <<<"$PATH"
+  for dir in "${dirs[@]}"; do
+    [[ -n "$dir" && -x "$dir/op" && "$(readlink -f "$dir/op")" != "$wrapper" ]] || continue
+    printf '%s\n' "$dir/op"
+    return 0
+  done
+  return 1
+}
+
 op_headless_sock() { printf '%s/op-ssh-agent.sock\n' "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; }
 
 op_app_installed() {
@@ -1483,11 +1498,38 @@ op_mode() {
 }
 
 op_cli() {
+  local op
+  op="$(op_real)" || return 127
   if [[ -f "$OP_SA_ENV" ]]; then
-    OP_SERVICE_ACCOUNT_TOKEN="$(sed -n 's/^OP_SERVICE_ACCOUNT_TOKEN=//p' "$OP_SA_ENV")" timeout 120 op "$@"
+    OP_SERVICE_ACCOUNT_TOKEN="$(sed -n 's/^OP_SERVICE_ACCOUNT_TOKEN=//p' "$OP_SA_ENV")" timeout 120 "$op" "$@"
   else
-    timeout 120 op "$@"
+    timeout 120 "$op" "$@"
   fi
+}
+
+# Headless machines get your personal account too, so op in a shell has the
+# same access as on a desktop (the stow/1password wrapper signs in on demand).
+OP_ACCOUNT_ADDRESS="${OP_ACCOUNT_ADDRESS:-my.1password.eu}"
+op_personal_account_added() {
+  local op
+  op="$(op_real)" || return 1
+  [[ -n "$(env -u OP_SERVICE_ACCOUNT_TOKEN "$op" account list 2>/dev/null)" ]]
+}
+
+ensure_op_personal_account() {
+  if op_personal_account_added; then
+    ok "Your personal 1Password account is added; op signs in on demand"
+    return
+  fi
+  if ! $DRY_RUN && [[ -t 0 && -t 1 ]] && confirm "Add your personal 1Password account here, so op has full access like on a desktop?"; then
+    if env -u OP_SERVICE_ACCOUNT_TOKEN "$(op_real)" account add --address "$OP_ACCOUNT_ADDRESS"; then
+      ok "Added your personal 1Password account; op signs in on demand"
+      return
+    fi
+  fi
+  todo "Add your personal 1Password account so op has full access here (like on a desktop):
+op account add --address $OP_ACCOUNT_ADDRESS   (asks for email, Secret Key, password)
+afterwards op asks only for your password, at most every 30 idle minutes"
 }
 
 op_missing_settings() {
@@ -1750,7 +1792,7 @@ onepassword_layer() {
     info "Skipping: use the Windows 1Password app (op.exe, its SSH agent) on this machine"
     return
   fi
-  if ! command -v op >/dev/null 2>&1; then
+  if ! op_real >/dev/null; then
     $DRY_RUN && return
     warn "op is missing; skipping 1Password"
     todo "Install the 1Password CLI, then set up 1Password:
@@ -1777,14 +1819,18 @@ dotctl apply --only secrets"
   fi
   op_export_public_keys || return 0
   op_sync_files
-  [[ "$mode" == headless ]] && ensure_op_headless_agent
+  if [[ "$mode" == headless ]]; then
+    ensure_op_headless_agent
+    ensure_op_personal_account
+  fi
   ensure_git_signing
 }
 
 doctor_onepassword() {
   local p="$1" mode
-  check_cmd op
-  [[ "$p" == windows ]] && return
+  if [[ "$p" == windows ]]; then check_cmd op; return; fi
+  op_real >/dev/null && check_ok "1Password CLI is installed: $(op_real)" \
+    || check_fail "1Password CLI is missing (run: dotctl apply --only system)"
   mode="$(op_mode)"
   if [[ " $(stow_packages | tr '\n' ' ') " == *" ssh "* ]]; then
     ssh_config_has_include && check_ok "$HOME/.ssh/config includes the managed SSH snippets" \
@@ -1792,7 +1838,7 @@ doctor_onepassword() {
   fi
   case "$mode" in
     desktop)
-      [[ -g "$(command -v op)" ]] && check_ok "op is setgid for the 1Password app integration" \
+      [[ -g "$(op_real)" ]] && check_ok "op is setgid for the 1Password app integration" \
         || check_fail "op is not setgid onepassword-cli; the 1Password app integration will not work"
       local missing
       missing="$(op_missing_settings)"
@@ -1804,6 +1850,8 @@ doctor_onepassword() {
     headless)
       [[ -f "$OP_SA_ENV" ]] && check_ok "1Password service account is configured" \
         || check_fail "no 1Password service account (run: dotctl apply --only secrets)"
+      op_personal_account_added && check_ok "personal 1Password account is added (full op access)" \
+        || check_fail "personal 1Password account is missing: op account add --address $OP_ACCOUNT_ADDRESS"
       if SSH_AUTH_SOCK="$(op_headless_sock)" timeout 10 ssh-add -l >/dev/null 2>&1; then
         check_ok "headless SSH agent holds the 1Password keys"
       else

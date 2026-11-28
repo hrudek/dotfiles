@@ -1,0 +1,53 @@
+#!/bin/sh
+# Managed by dotctl (stow/1password). Wrapper around the 1Password CLI.
+#
+# Desktops (1Password app installed) and service account runs use op as is.
+# On machines without the app (servers, the Raspberry Pi) it signs in your
+# personal account on demand, so op has the same access as on a desktop: the
+# first call asks for your account password (once per machine also for email
+# and Secret Key). The session is shared by all shells through
+# $XDG_RUNTIME_DIR and ends after 30 idle minutes or a reboot.
+set -u
+
+self="$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")"
+real=""
+old_ifs="$IFS"; IFS=:
+for dir in $PATH; do
+  [ -n "$dir" ] && [ -x "$dir/op" ] || continue
+  [ "$(readlink -f "$dir/op" 2>/dev/null)" = "$self" ] && continue
+  real="$dir/op"; break
+done
+IFS="$old_ifs"
+if [ -z "$real" ]; then
+  echo "op: 1Password CLI not found (run: dotctl apply --only system)" >&2
+  exit 127
+fi
+
+[ -n "${OP_SERVICE_ACCOUNT_TOKEN:-}" ] && exec "$real" "$@"
+if [ -x /opt/1Password/1password ] || command -v 1password >/dev/null 2>&1; then exec "$real" "$@"; fi
+for arg in "$@"; do
+  case "$arg" in --session|--session=*|--account|--account=*) exec "$real" "$@" ;; esac
+done
+case "${1:-}" in
+  ''|signin|signout|account|update|completion|help|--version|--help|-h) exec "$real" "$@" ;;
+esac
+
+session_file="${XDG_RUNTIME_DIR:-/tmp}/op-session-$(id -u)"
+token=""
+[ -r "$session_file" ] && token="$(cat "$session_file")"
+if [ -n "$token" ] && "$real" whoami --session "$token" >/dev/null 2>&1; then
+  exec "$real" --session "$token" "$@"
+fi
+
+# Signing in needs a terminal; without one (scripts, agents) op reports
+# that it is not signed in.
+if ! { : </dev/tty; } 2>/dev/null; then exec "$real" "$@"; fi
+if [ -z "$("$real" account list 2>/dev/null)" ]; then
+  echo "op: adding your 1Password account to this machine (once): email, Secret Key, password" >&2
+  token="$("$real" account add --address "${OP_ACCOUNT_ADDRESS:-my.1password.eu}" --signin --raw </dev/tty)" || exit 1
+else
+  echo "op: signing in to 1Password (the session lasts until 30 idle minutes)" >&2
+  token="$("$real" signin --raw </dev/tty)" || exit 1
+fi
+(umask 077; printf '%s' "$token" > "$session_file")
+exec "$real" --session "$token" "$@"
