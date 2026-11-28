@@ -1,8 +1,9 @@
 # dotfiles
 
-Dotfiles for NixOS, NixOS-WSL, Ubuntu, Ubuntu-WSL, Omarchy, and a minimal native Windows
-setup. `dotctl` detects the platform; there is no Nix installation path on
-Ubuntu, Omarchy, or Windows.
+Dotfiles for NixOS, NixOS-WSL, Ubuntu, Ubuntu-WSL, Debian (including 64-bit
+Raspberry Pi OS), Omarchy, and a minimal native Windows setup. `dotctl` detects
+the platform; there is no Nix installation path on Ubuntu, Debian, Omarchy, or
+Windows.
 
 ## Bootstrap
 
@@ -25,6 +26,14 @@ with Docker Engine, Compose and Buildx (see [Docker](#docker)). mise is
 installed with its official installer when absent. Nix is never installed.
 Zoxide is installed as a system package, and the managed Fish and Zsh configs
 activate its `z` command automatically in new shell sessions.
+
+### Debian and Raspberry Pi OS
+
+Bootstrap exactly as on Ubuntu. Debian is detected from `ID=debian` in
+`/etc/os-release`, which 64-bit Raspberry Pi OS also reports. It uses the same
+`packages/ubuntu-essential.txt` and Docker's official Debian APT repository;
+everything else matches bare-metal Ubuntu. 32-bit Raspberry Pi OS
+(`ID=raspbian`) is not supported.
 
 ### Ubuntu-WSL
 
@@ -224,7 +233,8 @@ early guard leaves non-WSL systems unchanged.
 The system layer (`init`, `apply --only system`, full `apply`, and `update`)
 installs Docker on Linux:
 
-- Ubuntu and Ubuntu-WSL use Docker's official signed APT repository for
+- Ubuntu, Ubuntu-WSL, and Debian use Docker's official signed APT repository
+  (`linux/ubuntu` or `linux/debian`) for
   `docker-ce`, `docker-ce-cli`, `containerd.io`, `docker-compose-plugin`, and
   `docker-buildx-plugin`. Only missing packages are installed. Unsupported
   Ubuntu releases fail before adding a repository. Existing Docker APT sources

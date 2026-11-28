@@ -106,6 +106,8 @@ platform() {
   case "$id" in
     nixos) if is_wsl; then printf 'nixos-wsl\n'; else printf 'nixos\n'; fi ;;
     ubuntu) if is_wsl; then printf 'ubuntu-wsl\n'; else printf 'ubuntu\n'; fi ;;
+    # Debian, including 64-bit Raspberry Pi OS (which reports ID=debian).
+    debian) printf 'debian\n' ;;
     omarchy) printf 'omarchy\n' ;;
     *) printf 'unsupported\n' ;;
   esac
@@ -218,8 +220,9 @@ cmd_link() {
   case ":$PATH:" in *":$dir:"*) ;; *) warn "$dir is not on PATH; add it to your shell startup file, then start a new shell" ;; esac
 }
 
-# Ubuntu package lists for the current platform. WSL-only integration
-# packages are kept separate so bare-metal Ubuntu does not install them.
+# APT package lists for the current platform (Ubuntu and Debian share
+# ubuntu-essential.txt). WSL-only integration packages are kept separate so
+# bare-metal Ubuntu and Debian do not install them.
 ubuntu_package_files() {
   printf '%s/packages/ubuntu-essential.txt\n' "$REPO"
   [[ "$(platform)" == ubuntu-wsl ]] && printf '%s/packages/ubuntu-wsl.txt\n' "$REPO"
@@ -237,11 +240,11 @@ ubuntu_prerequisites() {
     dpkg-query -W -f='${db:Status-Abbrev}' "$package" 2>/dev/null | grep -q '^ii ' || missing+=("$package")
   done
   if ((${#missing[@]})); then
-    info "Installing missing Ubuntu essentials: ${missing[*]}"
+    info "Installing missing APT essentials: ${missing[*]}"
     run sudo apt-get update
     run sudo apt-get install -y --no-install-recommends "${missing[@]}"
   else
-    ok "Ubuntu essentials are installed"
+    ok "APT essentials are installed"
   fi
 }
 
@@ -262,25 +265,34 @@ docker_package_installed() {
   dpkg-query -W -f='${db:Status-Abbrev}' "$1" 2>/dev/null | grep -q '^ii '
 }
 
-ubuntu_docker_repository() (
+# Docker's APT repository path for the current distribution.
+docker_apt_distro() {
+  case "$(platform)" in
+    debian) printf 'debian\n' ;;
+    *) printf 'ubuntu\n' ;;
+  esac
+}
+
+apt_docker_repository() (
+  local distro codename arch directory
+  distro="$(docker_apt_distro)"
   # Respect an existing Docker repository and its signing-key configuration.
-  if grep -Eq '^[^#]*https://download\.docker\.com/linux/ubuntu' /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null; then
+  if grep -Eq "^[^#]*https://download\\.docker\\.com/linux/$distro" /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null; then
     return
   fi
-  local codename arch directory
   codename="$(. /etc/os-release; printf '%s' "${UBUNTU_CODENAME:-${VERSION_CODENAME:-}}")"
-  [[ "$codename" =~ ^[a-z]+$ ]] || die "cannot determine Ubuntu codename for Docker"
+  [[ "$codename" =~ ^[a-z]+$ ]] || die "cannot determine the $distro codename for Docker"
   arch="$(dpkg --print-architecture)"
   if $DRY_RUN; then
-    info "Would verify Docker supports Ubuntu $codename and configure its signed APT repository ($arch)"
+    info "Would verify Docker supports $distro $codename and configure its signed APT repository ($arch)"
     return
   fi
-  # Fail before touching APT on Ubuntu releases Docker does not support yet.
-  curl -fsSL --retry 2 --connect-timeout 10 --max-time 60 -o /dev/null "https://download.docker.com/linux/ubuntu/dists/$codename/Release"
+  # Fail before touching APT on releases Docker does not support yet.
+  curl -fsSL --retry 2 --connect-timeout 10 --max-time 60 -o /dev/null "https://download.docker.com/linux/$distro/dists/$codename/Release"
   directory="$(mktemp -d)"
   trap 'rm -rf -- "$directory"' EXIT
-  curl -fsSL --retry 2 --connect-timeout 10 --max-time 60 https://download.docker.com/linux/ubuntu/gpg -o "$directory/docker.asc"
-  printf 'Types: deb\nURIs: https://download.docker.com/linux/ubuntu\nSuites: %s\nComponents: stable\nArchitectures: %s\nSigned-By: /etc/apt/keyrings/docker.asc\n' "$codename" "$arch" > "$directory/docker.sources"
+  curl -fsSL --retry 2 --connect-timeout 10 --max-time 60 "https://download.docker.com/linux/$distro/gpg" -o "$directory/docker.asc"
+  printf 'Types: deb\nURIs: https://download.docker.com/linux/%s\nSuites: %s\nComponents: stable\nArchitectures: %s\nSigned-By: /etc/apt/keyrings/docker.asc\n' "$distro" "$codename" "$arch" > "$directory/docker.sources"
   run sudo install -d -m 755 /etc/apt/keyrings
   run sudo install -m 644 "$directory/docker.asc" /etc/apt/keyrings/docker.asc
   run sudo install -m 644 "$directory/docker.sources" /etc/apt/sources.list.d/dotctl-docker.sources
@@ -311,7 +323,7 @@ ensure_docker_group() {
   fi
 }
 
-ubuntu_docker() {
+apt_docker() {
   if docker_desktop_integration; then
     ok "Keeping the existing Docker Desktop WSL integration; no local engine installed"
     return
@@ -331,8 +343,8 @@ ubuntu_docker() {
     docker_package_installed "$package" || missing+=("$package")
   done
   if ((${#missing[@]})); then
-    info "Installing Docker Engine, Compose and Buildx from Docker's official Ubuntu repository"
-    ubuntu_docker_repository
+    info "Installing Docker Engine, Compose and Buildx from Docker's official $(docker_apt_distro) repository"
+    apt_docker_repository
     run sudo apt-get update
     run sudo apt-get install -y --no-install-recommends "${missing[@]}"
   else
@@ -589,13 +601,13 @@ system_layer() {
   info "System prerequisites ($p)"
   case "$p" in
     windows) windows_prerequisites "$mode" ;;
-    ubuntu)
+    ubuntu|debian)
       ubuntu_prerequisites
-      ubuntu_docker
+      apt_docker
       ;;
     ubuntu-wsl)
       ubuntu_prerequisites
-      ubuntu_docker
+      apt_docker
       ensure_fish_login_shell
       ;;
     omarchy)
@@ -609,7 +621,7 @@ system_layer() {
       if [[ "$mode" == update ]]; then run sudo nix-channel --update; fi
       nixos_rebuild "$p"
       ;;
-    *) die "unsupported platform (supported: NixOS, NixOS-WSL, Ubuntu, Ubuntu-WSL, Omarchy, Windows via Git Bash)" ;;
+    *) die "unsupported platform (supported: NixOS, NixOS-WSL, Ubuntu, Ubuntu-WSL, Debian/Raspberry Pi OS, Omarchy, Windows via Git Bash)" ;;
   esac
 }
 
@@ -1357,14 +1369,14 @@ EOF
         check_fail "Windows Neovim configuration is missing"
       fi
       ;;
-    ubuntu|ubuntu-wsl)
+    ubuntu|ubuntu-wsl|debian)
       local file
       while IFS= read -r file; do
         while IFS= read -r package; do
           if dpkg-query -W -f='${db:Status-Abbrev}' "$package" 2>/dev/null | grep -q '^ii '; then
-            check_ok "Ubuntu package: $package"
+            check_ok "APT package: $package"
           else
-            check_fail "Ubuntu package missing: $package"
+            check_fail "APT package missing: $package"
           fi
         done < <(load_list "$file")
       done < <(ubuntu_package_files)
@@ -1404,7 +1416,7 @@ EOF
       fi
       ;;
   esac
-  case "$p" in ubuntu|ubuntu-wsl|omarchy|nixos|nixos-wsl) doctor_docker ;; esac
+  case "$p" in ubuntu|ubuntu-wsl|debian|omarchy|nixos|nixos-wsl) doctor_docker ;; esac
   if [[ "$p" != windows ]] && command -v git >/dev/null 2>&1; then
     doctor_git_identities
   fi
