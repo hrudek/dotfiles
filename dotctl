@@ -1168,7 +1168,8 @@ sync_integrations() {
   sync_claude
   sync_t3_themes
   if [[ "$(platform)" != windows ]]; then
-    if command -v az >/dev/null 2>&1 || $DRY_RUN; then
+    # Ask mise: on a fresh machine its tools are not yet on PATH.
+    if mise --cd "$REPO" which az >/dev/null 2>&1 || $DRY_RUN; then
       run mise run --cd "$REPO" azure:extensions
     else
       die "Azure CLI is missing after mise install"
@@ -1541,7 +1542,7 @@ EOF
     check_fail "herdr is missing"
   fi
   if [[ "$p" != windows ]]; then
-    if command -v az >/dev/null 2>&1 && az extension show --name virtual-network-manager >/dev/null 2>&1; then
+    if mise --cd "$REPO" exec -- az extension show --name virtual-network-manager >/dev/null 2>&1; then
       check_ok "Azure virtual-network-manager extension is installed"
     else
       check_fail "Azure virtual-network-manager extension is missing"
