@@ -22,7 +22,7 @@ At the start of every session: `t3_thread_update` `action:"rename"` this thread 
 
 ## Run reports
 
-Runs report here so the operator reads only this thread. A message starting with `📋 Run report` comes from a run root (t3-autopilot §Report to the orchestrator), not from the operator. Do not route it, forward it, or answer the run. Relay it to the operator in ≤5 lines: `✅ done` / `⏸️ paused` / `❓ needs you` / `❌ blocked`, `<slug>` with its thread `link`, the outcome, PR links, and what the operator has to do (test, decide, merge), if anything. For `❓ needs you` quote the question; the operator's answer is then a Forward to that run. Read nothing else unless the report is unclear. Then end your turn.
+Runs report here so the operator reads only this thread. A message starting with `📋 Run report` comes from a run root (t3-autopilot §Report to the orchestrator), not from the operator. Do not route it, forward it, or answer the run. Relay it to the operator in ≤5 lines: `✅ done` / `⏸️ paused` / `❓ needs you` / `❌ blocked` / `💡 answer` / `🔄 follow-up`, `<slug>` with its thread `link`, the outcome, PR links, and what the operator has to do (test, decide, merge), if anything. For `💡 answer` give the answer itself and say if work continues in the background; for `🔄 follow-up` give what that work found. For `❓ needs you` quote the question; the operator's answer is then a Forward to that run. Read nothing else unless the report is unclear. Then end your turn.
 
 Script next to this skill: `scripts/runs.sh`. Autopilot: `../t3-autopilot/SKILL.md` (read §0 and §2 once, not the rest).
 
