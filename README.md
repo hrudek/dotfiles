@@ -318,6 +318,10 @@ Then dotctl:
    repositories) and registers the key on GitHub once `gh` may manage signing
    keys: `gh auth refresh -h github.com -s admin:ssh_signing_key`.
 
+   The ADB host key (`~/.android/adbkey`) is synced the same way, so a Fire TV
+   that once allowed it ("Always allow from this computer") accepts every
+   machine.
+
 **Everyday use.**
 
 - New SSH key: create it in 1Password (*New Item > SSH Key*, vault Dev Keys),

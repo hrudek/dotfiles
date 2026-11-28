@@ -1586,6 +1586,13 @@ then: dotctl apply --only secrets"
     fi
     if [[ "$local_sum" != "$last" ]]; then
       rm -f -- "$tmp"
+      if [[ -z "$last" ]]; then
+        warn "$target already exists and differs from 1Password '$title'; keeping it"
+        todo "$target already existed on this machine and differs from 1Password '$title'. Keep one:
+use the 1Password version: rm \"$target\" && dotctl apply --only secrets
+or replace the 1Password version: op document edit \"$title\" --vault \"$OP_VAULT\" \"$target\""
+        return
+      fi
       warn "$target was changed locally; keeping it. Upload it with: op document edit \"$title\" --vault \"$OP_VAULT\" \"$target\""
       todo "Upload your local change of $target to 1Password (or delete the file to restore the 1Password version):
 op document edit \"$title\" --vault \"$OP_VAULT\" \"$target\"
