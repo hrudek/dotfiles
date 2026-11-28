@@ -50,6 +50,30 @@ ok() { printf '%b✓%b %s\n' "$(color "$green")" "$(color "$reset")" "$*"; }
 warn() { printf '%bwarning:%b %s\n' "$(color "$yellow")" "$(color "$reset")" "$*" >&2; }
 die() { printf '%berror:%b %s\n' "$(color "$red")" "$(color "$reset")" "$*" >&2; exit 1; }
 
+# Manual follow-ups collected during a run and listed at its end (see
+# print_todos). The first line says what to do; further lines are the exact
+# commands or steps.
+TODOS=()
+todo() {
+  local item
+  for item in "${TODOS[@]}"; do [[ "$item" == "$1" ]] && return 0; done
+  TODOS+=("$1")
+}
+print_todos() {
+  local status=$? i=0 item line first
+  if ((${#TODOS[@]} == 0)); then
+    ((status == 0)) && ! $DRY_RUN && ok "Nothing left to do by hand"
+    return 0
+  fi
+  printf '\n%b==> Still to do by hand (%d):%b\n' "$(color "$yellow")" "${#TODOS[@]}" "$(color "$reset")"
+  for item in "${TODOS[@]}"; do
+    i=$((i + 1)); first=true
+    while IFS= read -r line; do
+      if $first; then printf '%2d. %s\n' "$i" "$line"; first=false; else printf '    %s\n' "$line"; fi
+    done <<<"$item"
+  done
+}
+
 show_cmd() { printf '  '; printf '%q ' "$@"; printf '\n'; }
 run() {
   if $VERBOSE || $DRY_RUN; then show_cmd "$@"; fi
@@ -217,7 +241,10 @@ cmd_link() {
     install_windows_git_bash_launcher "$dir"
     windows_add_to_user_path "$dir"
   fi
-  case ":$PATH:" in *":$dir:"*) ;; *) warn "$dir is not on PATH; add it to your shell startup file, then start a new shell" ;; esac
+  case ":$PATH:" in *":$dir:"*) ;; *)
+    warn "$dir is not on PATH; add it to your shell startup file, then start a new shell"
+    todo "Put $dir on PATH (shell startup file), then open a new shell" ;;
+  esac
 }
 
 # APT package lists for the current platform (Ubuntu and Debian share
@@ -304,6 +331,8 @@ ensure_docker_service() {
     if ! systemctl is-active --quiet docker.service; then run sudo systemctl start docker.service; fi
   else
     warn "Docker is installed, but systemd is not running; start the daemon manually. On WSL enable [boot] systemd=true in /etc/wsl.conf and restart the distribution."
+    todo "Start the Docker daemon: systemd is not running
+On WSL: add '[boot] systemd=true' to /etc/wsl.conf, then in Windows run: wsl --shutdown"
   fi
 }
 
@@ -318,6 +347,7 @@ ensure_docker_group() {
   elif confirm "Add $user to the docker group? This grants root-equivalent access"; then
     run sudo usermod -aG docker "$user"
     info "Docker group membership takes effect after logging out and back in; until then use sudo docker"
+    todo "Log out and back in to use docker without sudo (new docker group membership)"
   else
     warn "Docker group unchanged; use sudo docker for the local daemon"
   fi
@@ -480,6 +510,7 @@ ensure_fish_login_shell() {
   info "Setting Fish as the default login shell for $user"
   run sudo chsh -s "$fish_shell" "$user"
   ok "Fish is configured as the default login shell; log out and back in to activate it"
+  todo "Log out and back in to make Fish your login shell"
 }
 
 nixos_config_for_platform() {
@@ -938,6 +969,8 @@ ensure_ssh_config_include() {
   fi
   if [[ -L "$config" ]]; then
     warn "$config is a symlink; add '$SSH_INCLUDE_LINE' at its top manually"
+    todo "Add this line at the top of $config (dotctl does not edit symlinks):
+$SSH_INCLUDE_LINE"
     return
   fi
   info "Adding '$SSH_INCLUDE_LINE' to the top of $config"
@@ -1483,11 +1516,23 @@ ensure_onepassword_app() {
     [[ -z "$missing" ]] && { ok "1Password app integration and SSH agent are enabled"; return 0; }
     warn "1Password is not fully set up. Sign in to the app and enable:"
     printf '    %s\n' "${missing//$'\n'/$'\n'    }" >&2
-    if $DRY_RUN || ! [[ -t 0 && -t 1 ]]; then return 1; fi
+    if $DRY_RUN || ! [[ -t 0 && -t 1 ]]; then break; fi
     [[ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]] && { setsid 1password >/dev/null 2>&1 < /dev/null & }
-    read -r -p "Press Enter once these settings are enabled (Ctrl-C to abort) " _ || return 1
+    read -r -p "Press Enter once these settings are enabled (Ctrl-C to abort) " _ || break
   done
+  missing="$(op_missing_settings)"
+  [[ -n "$missing" ]] || return 0
+  todo "Finish the 1Password app setup: open 1Password, sign in, and enable
+- ${missing//$'\n'/$'\n'- }
+then: dotctl apply --only secrets"
   return 1
+}
+
+op_todo_service_account() {
+  todo "Give this machine read access to the 1Password vault '$OP_VAULT':
+on a desktop: op service-account create \"dotctl: $1\" --vault \"$OP_VAULT:read_items\"
+store the printed token in 1Password (Private vault), then here:
+dotctl apply --only secrets   (paste the token when asked)"
 }
 
 # Headless machines authenticate with a service account (read-only on the
@@ -1498,15 +1543,17 @@ ensure_op_service_account() {
   host="$(hostname -s 2>/dev/null || hostname)"
   if $DRY_RUN || ! [[ -t 0 && -t 1 ]]; then
     warn "No 1Password service account on this machine; run dotctl interactively to add one"
+    op_todo_service_account "$host"
     return 1
   fi
   info "This machine has no 1Password app. dotctl needs a read-only service account token for the vault '$OP_VAULT'."
   printf '  Use the item "1Password service account: dotctl %s" in your Private vault, or create one on a desktop:\n' "$host"
   printf '    op service-account create "dotctl: %s" --vault "%s:read_items"\n' "$host" "$OP_VAULT"
   read -r -s -p "Service account token (empty to skip): " token; printf '\n'
-  [[ -n "$token" ]] || { warn "Skipping 1Password setup"; return 1; }
+  [[ -n "$token" ]] || { warn "Skipping 1Password setup"; op_todo_service_account "$host"; return 1; }
   if ! OP_SERVICE_ACCOUNT_TOKEN="$token" timeout 120 op vault get "$OP_VAULT" >/dev/null 2>&1; then
     warn "The token cannot read the vault '$OP_VAULT'; nothing was stored"
+    op_todo_service_account "$host"
     return 1
   fi
   (umask 077; mkdir -p "${OP_SA_ENV%/*}"; printf 'OP_SERVICE_ACCOUNT_TOKEN=%s\n' "$token" > "$OP_SA_ENV")
@@ -1525,6 +1572,8 @@ op_sync_document() {
   if ! op_cli document get "$title" --vault "$OP_VAULT" --out-file "$tmp" --force >/dev/null 2>&1; then
     rm -f -- "$tmp"
     warn "could not read 1Password document '$title'; $target unchanged"
+    todo "Make the 1Password document '$title' (vault '$OP_VAULT') readable, or remove it from packages/1password-files.txt
+then: dotctl apply --only secrets"
     return
   fi
   remote="$(sha256sum < "$tmp" | cut -d' ' -f1)"
@@ -1538,6 +1587,9 @@ op_sync_document() {
     if [[ "$local_sum" != "$last" ]]; then
       rm -f -- "$tmp"
       warn "$target was changed locally; keeping it. Upload it with: op document edit \"$title\" --vault \"$OP_VAULT\" \"$target\""
+      todo "Upload your local change of $target to 1Password (or delete the file to restore the 1Password version):
+op document edit \"$title\" --vault \"$OP_VAULT\" \"$target\"
+then: dotctl apply --only secrets"
       return
     fi
   fi
@@ -1565,7 +1617,7 @@ op_export_public_keys() {
   local items name key title file
   local -a wanted=()
   items="$(op_cli item list --vault "$OP_VAULT" --categories "SSH Key" --format json | op_cli item get - --vault "$OP_VAULT" --format json | jq -s -c '.[]')" \
-    || { warn "could not list SSH keys in '$OP_VAULT'"; return 1; }
+    || { warn "could not list SSH keys in '$OP_VAULT'"; todo "Check 1Password access (op item list --vault \"$OP_VAULT\"), then: dotctl apply --only secrets"; return 1; }
   $DRY_RUN && { info "Would export $(grep -c . <<<"$items") public SSH key(s) to $OP_SSH_PUB_DIR"; return; }
   install -d -m 700 "$OP_SSH_PUB_DIR"
   while IFS=$'\t' read -r name key title; do
@@ -1639,6 +1691,9 @@ ensure_op_headless_agent() {
     ok "Headless SSH agent holds $(SSH_AUTH_SOCK="$(op_headless_sock)" ssh-add -l | wc -l) key(s) from 1Password"
   else
     warn "Headless SSH agent has no keys (journalctl --user -u $OP_AGENT_UNIT)"
+    todo "Find out why the headless SSH agent has no keys:
+systemctl --user status $OP_AGENT_UNIT; journalctl --user -u $OP_AGENT_UNIT -n 20
+then: dotctl apply --only secrets"
   fi
 }
 
@@ -1648,6 +1703,9 @@ ensure_git_signing() {
   local pub="$OP_SSH_PUB_DIR/git_signing_ed25519.pub" email key wanted
   if [[ ! -f "$pub" ]]; then
     $DRY_RUN || warn "No Git signing key in 1Password (SSH Key item with file name git_signing_ed25519); commits stay unsigned"
+    $DRY_RUN || todo "Create the Git signing key in 1Password (commits stay unsigned until then):
+op item create --category ssh --vault \"$OP_VAULT\" --title \"SSH: Git signing\" \"file name[text]=git_signing_ed25519\"
+then: dotctl apply --only secrets"
     return
   fi
   email="$(git config --global user.email || true)"
@@ -1670,6 +1728,9 @@ ensure_git_signing() {
     fi
   else
     warn "Cannot check GitHub signing keys; grant access once with: gh auth refresh -h github.com -s admin:ssh_signing_key"
+    todo "Let gh register the Git signing key on GitHub (commits show as Verified):
+gh auth refresh -h github.com -s admin:ssh_signing_key
+then: dotctl apply --only secrets"
   fi
 }
 
@@ -1681,7 +1742,14 @@ onepassword_layer() {
     info "Skipping: use the Windows 1Password app (op.exe, its SSH agent) on this machine"
     return
   fi
-  command -v op >/dev/null 2>&1 || { $DRY_RUN || warn "op is missing; skipping 1Password"; return; }
+  if ! command -v op >/dev/null 2>&1; then
+    $DRY_RUN && return
+    warn "op is missing; skipping 1Password"
+    todo "Install the 1Password CLI, then set up 1Password:
+dotctl apply --only system
+dotctl apply --only secrets"
+    return
+  fi
   need jq
   case "$mode" in
     desktop) ensure_onepassword_app || { warn "Skipping 1Password until the app is set up"; return; } ;;
@@ -1689,6 +1757,14 @@ onepassword_layer() {
   esac
   if ! op_cli vault get "$OP_VAULT" >/dev/null 2>&1; then
     warn "Cannot read the 1Password vault '$OP_VAULT' (signed in, and authorized the CLI?); skipping"
+    if [[ "$mode" == desktop ]]; then
+      todo "Sign in to the 1Password app (account with the vault '$OP_VAULT') and approve the CLI request
+then: dotctl apply --only secrets"
+    else
+      todo "The service account in $OP_SA_ENV cannot read the vault '$OP_VAULT': delete that file and add a valid token
+rm $OP_SA_ENV
+dotctl apply --only secrets"
+    fi
     return
   fi
   op_export_public_keys || return 0
@@ -1783,6 +1859,9 @@ update_repo() {
   need git
   if [[ -n "$(git -C "$REPO" status --porcelain)" ]]; then
     warn "repository has uncommitted changes; skipping git pull and updating installed software from the current checkout"
+    todo "Commit or discard the local changes in $REPO so updates can pull again:
+git -C $REPO status
+then: dotctl update"
     return 0
   fi
   git -C "$REPO" symbolic-ref -q HEAD >/dev/null || die "refusing update: HEAD is detached"
@@ -1814,11 +1893,12 @@ cmd_update() {
   tools_layer update
   run mise upgrade --cd "$(mise_workdir)"
   sync_integrations
+  if [[ "$(platform)" != windows ]]; then onepassword_layer; fi
   cmd_doctor
 }
 
 check_ok() { ok "$1"; }
-check_fail() { warn "$1"; DOCTOR_FAILURES=$((DOCTOR_FAILURES + 1)); }
+check_fail() { warn "$1"; DOCTOR_FAILURES=$((DOCTOR_FAILURES + 1)); todo "Fix: $1"; }
 check_cmd() {
   if command -v "$1" >/dev/null 2>&1; then check_ok "$1 is available"; else check_fail "$1 is missing"; fi
 }
@@ -2142,6 +2222,7 @@ done
 set -- "${args[@]}"
 command_name="${1:-help}"
 (($# == 0)) || shift
+case "$command_name" in init|apply|update|doctor|stow) trap print_todos EXIT ;; esac
 case "$command_name" in
   init) cmd_init "$@" ;;
   apply) cmd_apply "$@" ;;

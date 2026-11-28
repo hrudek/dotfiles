@@ -333,6 +333,11 @@ Then dotctl:
   each new* to "application" and *Remember key approval* to "until 1Password
   locks".
 
+Whatever still needs your hands (app settings, a service account token, a
+`gh` scope, a locally changed file, ...) is listed at the end of every `init`,
+`apply`, `update`, `doctor`, and `stow` run under *Still to do by hand*, with
+the exact commands; the list is empty once everything is set up.
+
 `dotctl doctor` checks `op`, the app settings or service account, the agent,
 the exported public keys, the files from 1Password, and Git signing.
 
