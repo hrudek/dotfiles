@@ -4,3 +4,9 @@
 [user]
 	name = hendrik-rudek
 	email = hendrik.rudek@siempelkamp.com
+# The personal 1Password signing key is not registered with the company
+# GitHub Enterprise; do not sign work commits with it.
+[commit]
+	gpgsign = false
+[tag]
+	gpgsign = false

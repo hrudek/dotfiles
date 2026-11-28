@@ -244,6 +244,13 @@ in
   # Allow unfree packages
   nixpkgs.config.allowUnfree = true;
 
+  # 1Password app (SSH agent, see stow/ssh) and the setgid op CLI it integrates with.
+  programs._1password.enable = true;
+  programs._1password-gui = {
+    enable = true;
+    polkitPolicyOwners = [ "hrudek" ];
+  };
+
   # Enable modern nix CLI + flakes
   nix.settings.experimental-features = [
     "nix-command"

@@ -1,0 +1,5 @@
+# Managed by dotctl (stow/1password). The 1Password SSH agent offers only the
+# keys of the "Dev Keys" vault, which dotctl also exports and loads on
+# headless machines. Lock and unlock 1Password after changing this file.
+[[ssh-keys]]
+vault = "Dev Keys"

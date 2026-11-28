@@ -1,4 +1,8 @@
 # Minimal system prerequisites for the portable development environment.
+# 1Password app (SSH agent) and CLI from Omarchy's repository; the package
+# installs op setgid onepassword-cli, which the app integration requires.
+1password
+1password-cli
 base-devel
 ca-certificates
 curl

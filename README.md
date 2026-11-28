@@ -265,6 +265,77 @@ user. It reports permission problems and stopped/unreachable daemons without
 changing anything. To check a privileged local installation without joining the
 group, run `sudo docker info` yourself.
 
+## 1Password (SSH keys and signing secrets)
+
+SSH keys, the SSH host list, and app-signing material live in the 1Password
+vault **Dev Keys**. Nothing secret is in this (public) repository. Full runs
+(`init`, `apply`, `update`) end with the `secrets` layer
+(`dotctl apply --only secrets`), which sets up every machine the same way.
+
+**Installation (system layer).** Omarchy: `1password` and `1password-cli`
+from Omarchy's repository. Ubuntu, Ubuntu-WSL, Debian/Raspberry Pi OS:
+`1password-cli` from 1Password's signed APT repository (amd64/arm64). NixOS:
+`programs._1password-gui` and `programs._1password`; NixOS-WSL only the CLI.
+Windows: Scoop `1password-cli`. The Linux packages install `op` setgid
+`onepassword-cli`, which the desktop app integration requires.
+
+**Dotfiles.** `stow/1password` limits the 1Password SSH agent to the Dev Keys
+vault (`agent.toml`; copied to `%LOCALAPPDATA%` on Windows). `stow/ssh` links
+`~/.ssh/config.d/1password.conf`, which selects the agent socket, and
+`~/.local/bin/git-ssh-sign`. dotctl prepends `Include config.d/*.conf` to the
+otherwise unmanaged `~/.ssh/config` (backup: `config.dotctl-backup.<time>`).
+
+**Secrets layer.** How dotctl reaches 1Password depends on the machine:
+
+- *Desktop* (1Password app installed): dotctl adds the app to autostart,
+  starts it, and checks that *Unlock using system authentication*,
+  *Integrate with 1Password CLI*, and *Use the SSH agent* are enabled. These
+  settings are signed by the app and cannot be written from outside, so
+  dotctl opens the app and waits until you have switched them on. The CLI asks
+  for approval once per run.
+- *Headless* (servers, the Raspberry Pi): a read-only service account for the
+  Dev Keys vault. On the first interactive run dotctl asks for its token and
+  stores it in `~/.config/op/service-account.env` (mode 600). The token of
+  `homebase` is in the Private vault ("1Password service account: dotctl
+  homebase"). For another machine, create one on a desktop:
+  `op service-account create "dotctl: <host>" --vault "Dev Keys:read_items"`.
+  The user service `dotctl-op-ssh-agent` runs an ssh-agent at
+  `$XDG_RUNTIME_DIR/op-ssh-agent.sock` and loads all SSH keys of the vault
+  into memory at start (and on every dotctl run); lingering keeps it running.
+- *WSL*: skipped; use the Windows app (`op.exe`, its SSH agent).
+
+Then dotctl:
+
+1. exports the public key of every SSH Key item to
+   `~/.ssh/1password/<file name>.pub` (item field *file name*);
+2. writes the documents listed in `packages/1password-files.txt` to their
+   paths (mode 600), including `~/.ssh/config.d/hosts.conf` from the
+   document "SSH: hosts.conf" and the iOS/Android signing files. A file
+   changed locally since the last sync is kept with a warning, never
+   overwritten;
+3. enables SSH signing of commits and tags with the item "SSH: Git signing"
+   (`~/.config/git/signing`, included by the Git config; disabled for work
+   repositories) and registers the key on GitHub once `gh` may manage signing
+   keys: `gh auth refresh -h github.com -s admin:ssh_signing_key`.
+
+**Everyday use.**
+
+- New SSH key: create it in 1Password (*New Item > SSH Key*, vault Dev Keys),
+  add a text field *file name* (e.g. `nas_ed25519`), reference
+  `~/.ssh/1password/nas_ed25519.pub` with `IdentitiesOnly yes` in the hosts
+  document, then run `dotctl apply --only secrets`.
+- Change hosts: edit `~/.ssh/config.d/hosts.conf`, then upload it:
+  `op document edit "SSH: hosts.conf" --vault "Dev Keys" ~/.ssh/config.d/hosts.conf`.
+  Other machines pick it up with their next dotctl run.
+- New signing file: `op document create <file> --vault "Dev Keys" --title "<title>" --tags signing`
+  and add `<path below $HOME>|<title>` to `packages/1password-files.txt`.
+- Approval prompts: in 1Password set *Settings > Developer > Ask approval for
+  each new* to "application" and *Remember key approval* to "until 1Password
+  locks".
+
+`dotctl doctor` checks `op`, the app settings or service account, the agent,
+the exported public keys, the files from 1Password, and Git signing.
+
 ## Git identities
 
 Both Git identities are linked on every Linux machine from
@@ -363,7 +434,7 @@ tracked files; `dotctl doctor` reports folded directories.
 
 ```text
 dotctl init
-dotctl apply [--only system|dotfiles|tools|integrations]
+dotctl apply [--only system|dotfiles|tools|integrations|secrets]
 dotctl update
 dotctl doctor
 dotctl stow

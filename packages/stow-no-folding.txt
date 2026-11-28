@@ -1,5 +1,6 @@
 # Stow packages whose target directories the applications also write to
-# (logs, sockets, sessions, credentials, plugin checkouts, universal variables).
+# (logs, sockets, sessions, credentials, plugin checkouts, universal variables,
+# private SSH snippets).
 # They are linked file by file (stow --no-folding) into real directories, so
 # this runtime state stays in $HOME instead of ending up in the repository.
 claude
@@ -7,3 +8,5 @@ fish
 gitconfig
 herdr
 pi
+ssh
+1password

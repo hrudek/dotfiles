@@ -98,6 +98,10 @@ in
 
   services.openssh.enable = true;
 
+  # 1Password CLI. The app integration is unavailable inside WSL; sign in with
+  # `op account add` or call the Windows op.exe.
+  programs._1password.enable = true;
+
   virtualisation.docker.enable = true;
   # Stable's default Docker 28 is marked insecure; use the maintained 29.x package.
   virtualisation.docker.package = pkgs.docker_29;

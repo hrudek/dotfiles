@@ -1,4 +1,5 @@
 # Stow packages linked on every platform unless it has its own selection.
+1password
 agents
 claude
 doom
@@ -14,6 +15,7 @@ nvim
 pi
 polybar
 rofi
+ssh
 starship
 tmux
 zsh

@@ -22,6 +22,12 @@
 	name = hrudek
 	email = dev@beary.cloud
 
+# SSH commit/tag signing with the 1Password key. dotctl writes this file only
+# on machines that can reach the key (see README, 1Password); Git ignores a
+# missing include.
+[include]
+	path = ~/.config/git/signing
+
 # Repositories below ~/code/work/ use the work identity.
 # Must follow [user] so its values take precedence.
 [includeIf "gitdir:~/code/work/"]

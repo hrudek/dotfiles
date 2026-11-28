@@ -72,7 +72,7 @@ Linux and native Windows dotfiles bootstrap and update wrapper.
 
 Commands:
   init                          Link dotctl and apply all layers
-  apply [--only LAYER]          Apply all layers, or system|dotfiles|tools|integrations
+  apply [--only LAYER]          Apply all layers, or system|dotfiles|tools|integrations|secrets
   update                        Pull if clean, update everything, then run doctor
   doctor                        Read-only installation checks
   stow                          Apply dotfiles (Stow on Linux, copy on Windows)
@@ -369,6 +369,38 @@ doctor_docker() {
   fi
 }
 
+# 1Password CLI from 1Password's signed APT repository. The package installs op
+# setgid onepassword-cli, which the desktop app integration requires. Inside
+# WSL that integration is unavailable; use the Windows op.exe instead.
+apt_onepassword_cli() (
+  local arch directory
+  if dpkg-query -W -f='${db:Status-Abbrev}' 1password-cli 2>/dev/null | grep -q '^ii '; then
+    ok "1Password CLI is installed"
+    return
+  fi
+  arch="$(dpkg --print-architecture)"
+  case "$arch" in
+    amd64|arm64) ;;
+    *) warn "1Password publishes no APT package for $arch; skipping the 1Password CLI"; return ;;
+  esac
+  info "Installing the 1Password CLI from 1Password's APT repository"
+  if ! grep -Eq '^[^#]*https://downloads\.1password\.com/linux/debian' /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null; then
+    if $DRY_RUN; then
+      info "Would configure 1Password's signed APT repository ($arch)"
+    else
+      directory="$(mktemp -d)"
+      trap 'rm -rf -- "$directory"' EXIT
+      curl -fsSL --retry 2 --connect-timeout 10 --max-time 60 https://downloads.1password.com/linux/keys/1password.asc -o "$directory/1password.asc"
+      printf 'Types: deb\nURIs: https://downloads.1password.com/linux/debian/%s\nSuites: stable\nComponents: main\nArchitectures: %s\nSigned-By: /etc/apt/keyrings/1password.asc\n' "$arch" "$arch" > "$directory/1password.sources"
+      run sudo install -d -m 755 /etc/apt/keyrings
+      run sudo install -m 644 "$directory/1password.asc" /etc/apt/keyrings/1password.asc
+      run sudo install -m 644 "$directory/1password.sources" /etc/apt/sources.list.d/dotctl-1password.sources
+    fi
+  fi
+  run sudo apt-get update
+  run sudo apt-get install -y --no-install-recommends 1password-cli
+)
+
 omarchy_prerequisites() {
   local package
   local -a wanted=() missing=()
@@ -604,15 +636,18 @@ system_layer() {
     ubuntu)
       ubuntu_prerequisites
       apt_docker
+      apt_onepassword_cli
       ;;
     debian)
       ubuntu_prerequisites
       apt_docker
+      apt_onepassword_cli
       ensure_fish_login_shell
       ;;
     ubuntu-wsl)
       ubuntu_prerequisites
       apt_docker
+      apt_onepassword_cli
       ensure_fish_login_shell
       ;;
     omarchy)
@@ -881,8 +916,45 @@ stow_layer() {
   stow -n -d "$STOW_DIR" -t "$HOME" -R agents-work
   run stow -d "$STOW_DIR" -t "$HOME" -R agents-work
   link_claude_skills
+  if [[ " ${packages[*]} " == *" ssh "* ]]; then ensure_ssh_config_include; fi
   [[ "$(platform)" == omarchy ]] && install_omarchy_shell_plugins
   if $DRY_RUN; then ok "Dotfiles would be linked"; else ok "Dotfiles are linked"; fi
+}
+
+# Managed SSH snippets (stow/ssh) live in ~/.ssh/config.d. ~/.ssh/config
+# itself stays unmanaged because it lists private hosts; dotctl only prepends
+# the Include, which must precede every Host block to apply globally.
+SSH_INCLUDE_LINE='Include config.d/*.conf'
+
+ssh_config_has_include() {
+  [[ -f "$HOME/.ssh/config" ]] && grep -Fxq "$SSH_INCLUDE_LINE" "$HOME/.ssh/config"
+}
+
+ensure_ssh_config_include() {
+  local config="$HOME/.ssh/config" backup tmp
+  if ssh_config_has_include; then
+    ok "$config includes the managed SSH snippets"
+    return
+  fi
+  if [[ -L "$config" ]]; then
+    warn "$config is a symlink; add '$SSH_INCLUDE_LINE' at its top manually"
+    return
+  fi
+  info "Adding '$SSH_INCLUDE_LINE' to the top of $config"
+  if $DRY_RUN; then return; fi
+  install -d -m 700 "$HOME/.ssh"
+  if [[ -e "$config" ]]; then
+    backup="$config.dotctl-backup.$(date +%Y%m%d%H%M%S)"
+    cp -p -- "$config" "$backup"
+    info "Backed up $config to $backup"
+  fi
+  tmp="$(mktemp "$HOME/.ssh/config.dotctl.XXXXXX")"
+  {
+    printf '# Managed snippets from ~/dotfiles/stow/ssh (added by dotctl).\n%s\n\n' "$SSH_INCLUDE_LINE"
+    [[ -f "$config" ]] && cat -- "$config"
+  } > "$tmp"
+  chmod 600 "$tmp"
+  mv -- "$tmp" "$config"
 }
 
 copy_tree() {
@@ -906,6 +978,7 @@ windows_dotfiles_layer() {
   copy_tree "$STOW_DIR/claude/.claude" "$HOME/.claude"
   copy_tree "$STOW_DIR/herdr/.config/herdr" "$HOME/.config/herdr"
   copy_tree "$STOW_DIR/nvim/.config/nvim" "$local_appdata/nvim"
+  copy_tree "$STOW_DIR/1password/.config/1Password/ssh" "$local_appdata/1Password/config/ssh"
   run mkdir -p "$HOME/.claude" "$HOME/.codex" "$HOME/.copilot" "$HOME/.local/bin"
   install_windows_git_bash_launcher "$HOME/.local/bin"
   windows_add_to_user_path "$HOME/.local/bin"
@@ -1338,9 +1411,325 @@ sync_integrations() {
   fi
 }
 
+# --- 1Password: SSH keys, signing material, Git signing ----------------------
+# Everything secret lives in the 1Password vault "Dev Keys". Desktops use the
+# 1Password app (SSH agent + CLI integration). Headless machines (servers, the
+# Raspberry Pi) use a read-only service account whose token is stored in
+# ~/.config/op/service-account.env, and a user ssh-agent that dotctl fills
+# with the vault's SSH keys at start (keys never touch the disk).
+OP_VAULT="Dev Keys"
+OP_SA_ENV="$HOME/.config/op/service-account.env"
+OP_STATE_DIR="$HOME/.local/state/dotctl/1password"
+OP_SSH_PUB_DIR="$HOME/.ssh/1password"
+OP_DESKTOP_SOCK="$HOME/.1password/agent.sock"
+OP_SETTINGS="$HOME/.config/1Password/settings/settings.json"
+OP_FILES="$REPO/packages/1password-files.txt"
+OP_AGENT_UNIT=dotctl-op-ssh-agent.service
+OP_GIT_SIGNING_CONFIG="$HOME/.config/git/signing"
+OP_GIT_ALLOWED_SIGNERS="$HOME/.config/git/allowed_signers"
+# Settings the desktop integration needs; settings.json is protected by
+# authentication tags, so they can only be switched on in the app itself.
+OP_REQUIRED_SETTINGS=(
+  "security.authenticatedUnlock.enabled|Settings > Security > Unlock using system authentication"
+  "developers.cliSharedLockState.enabled|Settings > Developer > Integrate with 1Password CLI"
+  "sshAgent.enabled|Settings > Developer > Use the SSH agent"
+)
+
+op_headless_sock() { printf '%s/op-ssh-agent.sock\n' "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; }
+
+op_app_installed() {
+  ! is_wsl && { command -v 1password >/dev/null 2>&1 || [[ -x /opt/1Password/1password ]]; }
+}
+
+# desktop | headless | none
+op_mode() {
+  if is_wsl || [[ "$(platform)" == windows ]]; then printf 'none\n'
+  elif op_app_installed && [[ ! -f "$OP_SA_ENV" ]]; then printf 'desktop\n'
+  else printf 'headless\n'
+  fi
+}
+
+op_cli() {
+  if [[ -f "$OP_SA_ENV" ]]; then
+    OP_SERVICE_ACCOUNT_TOKEN="$(sed -n 's/^OP_SERVICE_ACCOUNT_TOKEN=//p' "$OP_SA_ENV")" timeout 120 op "$@"
+  else
+    timeout 120 op "$@"
+  fi
+}
+
+op_missing_settings() {
+  local entry
+  for entry in "${OP_REQUIRED_SETTINGS[@]}"; do
+    jq -e --arg k "${entry%%|*}" '.[$k] == true' "$OP_SETTINGS" >/dev/null 2>&1 || printf '%s\n' "${entry#*|}"
+  done
+}
+
+ensure_onepassword_app() {
+  local autostart="$HOME/.config/autostart/1password.desktop" missing attempt
+  if ! compgen -G "$HOME/.config/autostart/*[oO]ne[pP]assword*.desktop" >/dev/null && [[ ! -f "$autostart" ]]; then
+    info "Starting 1Password at login (its SSH agent only runs with the app)"
+    if ! $DRY_RUN; then
+      mkdir -p "${autostart%/*}"
+      printf '[Desktop Entry]\nType=Application\nName=1Password\nExec=1password --silent\nX-GNOME-Autostart-enabled=true\n# Managed by dotctl\n' > "$autostart"
+    fi
+  fi
+  if ! pgrep -x 1password >/dev/null 2>&1 && [[ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]] && ! $DRY_RUN; then
+    info "Starting 1Password"
+    setsid 1password --silent >/dev/null 2>&1 < /dev/null &
+    sleep 3
+  fi
+  for attempt in 1 2 3; do
+    missing="$(op_missing_settings)"
+    [[ -z "$missing" ]] && { ok "1Password app integration and SSH agent are enabled"; return 0; }
+    warn "1Password is not fully set up. Sign in to the app and enable:"
+    printf '    %s\n' "${missing//$'\n'/$'\n'    }" >&2
+    if $DRY_RUN || ! [[ -t 0 && -t 1 ]]; then return 1; fi
+    [[ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]] && { setsid 1password >/dev/null 2>&1 < /dev/null & }
+    read -r -p "Press Enter once these settings are enabled (Ctrl-C to abort) " _ || return 1
+  done
+  return 1
+}
+
+# Headless machines authenticate with a service account (read-only on the
+# vault). The token is asked for once and stored with mode 600.
+ensure_op_service_account() {
+  local token host
+  [[ -f "$OP_SA_ENV" ]] && return 0
+  host="$(hostname -s 2>/dev/null || hostname)"
+  if $DRY_RUN || ! [[ -t 0 && -t 1 ]]; then
+    warn "No 1Password service account on this machine; run dotctl interactively to add one"
+    return 1
+  fi
+  info "This machine has no 1Password app. dotctl needs a read-only service account token for the vault '$OP_VAULT'."
+  printf '  Use the item "1Password service account: dotctl %s" in your Private vault, or create one on a desktop:\n' "$host"
+  printf '    op service-account create "dotctl: %s" --vault "%s:read_items"\n' "$host" "$OP_VAULT"
+  read -r -s -p "Service account token (empty to skip): " token; printf '\n'
+  [[ -n "$token" ]] || { warn "Skipping 1Password setup"; return 1; }
+  if ! OP_SERVICE_ACCOUNT_TOKEN="$token" timeout 120 op vault get "$OP_VAULT" >/dev/null 2>&1; then
+    warn "The token cannot read the vault '$OP_VAULT'; nothing was stored"
+    return 1
+  fi
+  (umask 077; mkdir -p "${OP_SA_ENV%/*}"; printf 'OP_SERVICE_ACCOUNT_TOKEN=%s\n' "$token" > "$OP_SA_ENV")
+  ok "Stored the service account token in $OP_SA_ENV"
+}
+
+# Write a 1Password document to a file. 1Password is the source of truth, but
+# a file changed locally since the last sync is kept (with a warning) instead
+# of being overwritten.
+op_sync_document() {
+  local target="$1" title="$2" state tmp remote local_sum last=""
+  state="$OP_STATE_DIR/$(printf '%s' "$target" | sha256sum | cut -c1-16)"
+  if $DRY_RUN; then info "Would write $target from 1Password '$title'"; return; fi
+  install -d -m 700 "$OP_STATE_DIR"
+  tmp="$(mktemp "$OP_STATE_DIR/download.XXXXXX")"
+  if ! op_cli document get "$title" --vault "$OP_VAULT" --out-file "$tmp" --force >/dev/null 2>&1; then
+    rm -f -- "$tmp"
+    warn "could not read 1Password document '$title'; $target unchanged"
+    return
+  fi
+  remote="$(sha256sum < "$tmp" | cut -d' ' -f1)"
+  if [[ -f "$target" ]]; then
+    local_sum="$(sha256sum < "$target" | cut -d' ' -f1)"
+    [[ -f "$state" ]] && last="$(<"$state")"
+    if [[ "$local_sum" == "$remote" ]]; then
+      rm -f -- "$tmp"; printf '%s\n' "$remote" > "$state"
+      return
+    fi
+    if [[ "$local_sum" != "$last" ]]; then
+      rm -f -- "$tmp"
+      warn "$target was changed locally; keeping it. Upload it with: op document edit \"$title\" --vault \"$OP_VAULT\" \"$target\""
+      return
+    fi
+  fi
+  install -d -m 700 "${target%/*}"
+  chmod 600 "$tmp"
+  mv -f -- "$tmp" "$target"
+  printf '%s\n' "$remote" > "$state"
+  info "Updated $target from 1Password"
+}
+
+op_sync_files() {
+  local line rel title count=0
+  while IFS= read -r line; do
+    rel="${line%%|*}"; title="${line#*|}"
+    [[ -n "$rel" && -n "$title" && "$line" == *"|"* ]] || die "invalid line in $OP_FILES: $line"
+    op_sync_document "$HOME/$rel" "$title"
+    count=$((count + 1))
+  done < <(load_list "$OP_FILES")
+  ok "$count file(s) from 1Password are in place"
+}
+
+# Public keys of all SSH Key items, named after their "file name" field, so
+# IdentityFile can select a key held by the agent.
+op_export_public_keys() {
+  local items name key title file
+  local -a wanted=()
+  items="$(op_cli item list --vault "$OP_VAULT" --categories "SSH Key" --format json | op_cli item get - --vault "$OP_VAULT" --format json | jq -s -c '.[]')" \
+    || { warn "could not list SSH keys in '$OP_VAULT'"; return 1; }
+  $DRY_RUN && { info "Would export $(grep -c . <<<"$items") public SSH key(s) to $OP_SSH_PUB_DIR"; return; }
+  install -d -m 700 "$OP_SSH_PUB_DIR"
+  while IFS=$'\t' read -r name key title; do
+    [[ -n "$name" && -n "$key" ]] || continue
+    file="$OP_SSH_PUB_DIR/$name.pub"
+    wanted+=("$file")
+    if [[ ! -f "$file" || "$(<"$file")" != "$key $title" ]]; then
+      printf '%s %s\n' "$key" "$title" > "$file"
+      chmod 644 "$file"
+    fi
+  done < <(jq -r '[(.fields[] | select(.label == "file name") | .value), (.fields[] | select(.id == "public_key") | .value), (.title | gsub("[^A-Za-z0-9._:-]"; "_"))] | @tsv' <<<"$items")
+  for file in "$OP_SSH_PUB_DIR"/*.pub; do
+    [[ -e "$file" && " ${wanted[*]} " != *" $file "* ]] && rm -f -- "$file"
+  done
+  ok "${#wanted[@]} public SSH key(s) from 1Password are in $OP_SSH_PUB_DIR"
+}
+
+# Loads every SSH key of the vault into the headless agent (run by the
+# dotctl-op-ssh-agent user service; see ensure_op_headless_agent).
+cmd_op_ssh_agent_load() {
+  local sock ids id count=0
+  sock="$(op_headless_sock)"
+  for _ in $(seq 1 50); do [[ -S "$sock" ]] && break; sleep 0.2; done
+  [[ -S "$sock" ]] || die "agent socket $sock did not appear"
+  ids="$(op_cli item list --vault "$OP_VAULT" --categories "SSH Key" --format json | jq -r '.[].id')" || die "cannot list SSH keys"
+  for id in $ids; do
+    if op_cli read "op://$OP_VAULT/$id/private key?ssh-format=openssh" | SSH_AUTH_SOCK="$sock" ssh-add -q - 2>/dev/null; then
+      count=$((count + 1))
+    else
+      printf 'could not load SSH key %s\n' "$id" >&2
+    fi
+  done
+  printf 'loaded %d SSH key(s) from 1Password\n' "$count"
+}
+
+ensure_op_headless_agent() {
+  local unit="$HOME/.config/systemd/user/$OP_AGENT_UNIT" wanted agent
+  agent="$(command -v ssh-agent)" || die "ssh-agent is missing"
+  wanted="$(printf '%s\n' '# Managed by dotctl: ssh-agent holding the 1Password "Dev Keys" SSH keys.' \
+    '[Unit]' 'Description=SSH agent with the 1Password Dev Keys (dotctl)' '' \
+    '[Service]' 'Type=simple' "EnvironmentFile=$OP_SA_ENV" \
+    'ExecStartPre=-/bin/rm -f %t/op-ssh-agent.sock' \
+    "ExecStart=$agent -D -a %t/op-ssh-agent.sock" \
+    "ExecStartPost=-$HOME/.local/bin/dotctl op-ssh-agent-load" \
+    'Restart=on-failure' '' '[Install]' 'WantedBy=default.target')"
+  if $DRY_RUN; then info "Would install and (re)start the $OP_AGENT_UNIT user service"; return; fi
+  if [[ ! -f "$unit" || "$(<"$unit")" != "$wanted" ]]; then
+    mkdir -p "${unit%/*}"
+    printf '%s\n' "$wanted" > "$unit"
+    systemctl --user daemon-reload
+  fi
+  # Lingering keeps the agent running without an open session.
+  if ! loginctl show-user "$(id -un)" -p Linger 2>/dev/null | grep -q 'Linger=yes'; then
+    run sudo loginctl enable-linger "$(id -un)"
+  fi
+  systemctl --user enable --quiet "$OP_AGENT_UNIT"
+  # Restart so keys added to or removed from the vault are picked up.
+  systemctl --user restart "$OP_AGENT_UNIT"
+  if SSH_AUTH_SOCK="$(op_headless_sock)" timeout 10 ssh-add -l >/dev/null 2>&1; then
+    ok "Headless SSH agent holds $(SSH_AUTH_SOCK="$(op_headless_sock)" ssh-add -l | wc -l) key(s) from 1Password"
+  else
+    warn "Headless SSH agent has no keys (journalctl --user -u $OP_AGENT_UNIT)"
+  fi
+}
+
+# Git signs commits and tags with the "file name = git_signing_ed25519" key
+# through the agent (stow/ssh/.local/bin/git-ssh-sign picks the socket).
+ensure_git_signing() {
+  local pub="$OP_SSH_PUB_DIR/git_signing_ed25519.pub" email key wanted
+  if [[ ! -f "$pub" ]]; then
+    $DRY_RUN || warn "No Git signing key in 1Password (SSH Key item with file name git_signing_ed25519); commits stay unsigned"
+    return
+  fi
+  email="$(git config --global user.email || true)"
+  key="$(cut -d' ' -f1,2 "$pub")"
+  wanted="$(printf '%s\n' '# Managed by dotctl from 1Password; included by ~/.config/git/config.' \
+    '[gpg]' '	format = ssh' '[gpg "ssh"]' "	program = $HOME/.local/bin/git-ssh-sign" \
+    "	allowedSignersFile = $OP_GIT_ALLOWED_SIGNERS" '[user]' "	signingkey = $pub" \
+    '[commit]' '	gpgsign = true' '[tag]' '	gpgsign = true')"
+  if $DRY_RUN; then info "Would enable SSH commit signing with $pub"; return; fi
+  [[ -f "$OP_GIT_SIGNING_CONFIG" && "$(<"$OP_GIT_SIGNING_CONFIG")" == "$wanted" ]] || printf '%s\n' "$wanted" > "$OP_GIT_SIGNING_CONFIG"
+  printf '%s namespaces="git" %s\n' "$email" "$key" > "$OP_GIT_ALLOWED_SIGNERS"
+  ok "Git signs commits and tags with the 1Password key"
+  # GitHub shows commits as verified once the key is registered for signing.
+  local registered
+  if registered="$(gh api user/ssh_signing_keys --paginate --jq '.[].key' 2>/dev/null)"; then
+    if grep -Fxq "$key" <<<"$registered"; then
+      ok "Git signing key is registered on GitHub"
+    else
+      run gh ssh-key add "$pub" --type signing --title "1Password: Git signing"
+    fi
+  else
+    warn "Cannot check GitHub signing keys; grant access once with: gh auth refresh -h github.com -s admin:ssh_signing_key"
+  fi
+}
+
+onepassword_layer() {
+  local mode
+  mode="$(op_mode)"
+  info "1Password ($mode)"
+  if [[ "$mode" == none ]]; then
+    info "Skipping: use the Windows 1Password app (op.exe, its SSH agent) on this machine"
+    return
+  fi
+  command -v op >/dev/null 2>&1 || { $DRY_RUN || warn "op is missing; skipping 1Password"; return; }
+  need jq
+  case "$mode" in
+    desktop) ensure_onepassword_app || { warn "Skipping 1Password until the app is set up"; return; } ;;
+    headless) ensure_op_service_account || return 0 ;;
+  esac
+  if ! op_cli vault get "$OP_VAULT" >/dev/null 2>&1; then
+    warn "Cannot read the 1Password vault '$OP_VAULT' (signed in, and authorized the CLI?); skipping"
+    return
+  fi
+  op_export_public_keys || return 0
+  op_sync_files
+  [[ "$mode" == headless ]] && ensure_op_headless_agent
+  ensure_git_signing
+}
+
+doctor_onepassword() {
+  local p="$1" mode
+  check_cmd op
+  [[ "$p" == windows ]] && return
+  mode="$(op_mode)"
+  if [[ " $(stow_packages | tr '\n' ' ') " == *" ssh "* ]]; then
+    ssh_config_has_include && check_ok "$HOME/.ssh/config includes the managed SSH snippets" \
+      || check_fail "$HOME/.ssh/config does not include config.d/*.conf (run: dotctl stow)"
+  fi
+  case "$mode" in
+    desktop)
+      [[ -g "$(command -v op)" ]] && check_ok "op is setgid for the 1Password app integration" \
+        || check_fail "op is not setgid onepassword-cli; the 1Password app integration will not work"
+      local missing
+      missing="$(op_missing_settings)"
+      [[ -z "$missing" ]] && check_ok "1Password app settings are enabled" \
+        || check_fail "1Password settings missing: ${missing//$'\n'/; }"
+      [[ -S "$OP_DESKTOP_SOCK" ]] && check_ok "1Password SSH agent is running" \
+        || check_fail "1Password SSH agent is not running (start the app)"
+      ;;
+    headless)
+      [[ -f "$OP_SA_ENV" ]] && check_ok "1Password service account is configured" \
+        || check_fail "no 1Password service account (run: dotctl apply --only secrets)"
+      if SSH_AUTH_SOCK="$(op_headless_sock)" timeout 10 ssh-add -l >/dev/null 2>&1; then
+        check_ok "headless SSH agent holds the 1Password keys"
+      else
+        check_fail "headless SSH agent has no keys (systemctl --user status $OP_AGENT_UNIT)"
+      fi
+      ;;
+    none) return ;;
+  esac
+  compgen -G "$OP_SSH_PUB_DIR/*.pub" >/dev/null && check_ok "public SSH keys are exported to $OP_SSH_PUB_DIR" \
+    || check_fail "no public SSH keys in $OP_SSH_PUB_DIR (run: dotctl apply --only secrets)"
+  local line missing_files=()
+  while IFS= read -r line; do [[ -f "$HOME/${line%%|*}" ]] || missing_files+=("~/${line%%|*}"); done < <(load_list "$OP_FILES")
+  ((${#missing_files[@]} == 0)) && check_ok "files from 1Password are in place" \
+    || check_fail "missing files from 1Password: ${missing_files[*]}"
+  [[ -f "$OP_GIT_SIGNING_CONFIG" ]] && check_ok "Git commit signing is configured" \
+    || warn "Git commit signing is not configured"
+}
+
 apply_layers() {
   local only="${1:-}" mode="${2:-apply}"
-  case "$only" in ''|system|dotfiles|tools|integrations) ;; *) die "--only must be system, dotfiles, tools, or integrations" ;; esac
+  case "$only" in ''|system|dotfiles|tools|integrations|secrets) ;; *) die "--only must be system, dotfiles, tools, integrations, or secrets" ;; esac
   if [[ -z "$only" || "$only" == system ]]; then system_layer "$mode"; fi
   if [[ -z "$only" || "$only" == tools ]] && [[ "$(platform)" != windows ]]; then
     github_auth
@@ -1348,6 +1737,7 @@ apply_layers() {
   if [[ -z "$only" || "$only" == dotfiles ]]; then dotfiles_layer; fi
   if [[ -z "$only" || "$only" == tools ]]; then tools_layer "$mode"; fi
   if [[ -z "$only" || "$only" == integrations ]]; then sync_integrations; fi
+  if [[ -z "$only" || "$only" == secrets ]] && [[ "$(platform)" != windows ]]; then onepassword_layer; fi
 }
 
 cmd_init() {
@@ -1373,7 +1763,7 @@ cmd_apply() {
       *) die "unknown apply option: $1" ;;
     esac
   done
-  case "$only" in ''|system|dotfiles|tools|integrations) ;; *) die "--only must be system, dotfiles, tools, or integrations" ;; esac
+  case "$only" in ''|system|dotfiles|tools|integrations|secrets) ;; *) die "--only must be system, dotfiles, tools, integrations, or secrets" ;; esac
   ensure_windows_home
   apply_layers "$only"
 }
@@ -1578,6 +1968,7 @@ EOF
       ;;
   esac
   case "$p" in ubuntu|ubuntu-wsl|debian|omarchy|nixos|nixos-wsl) doctor_docker ;; esac
+  [[ "$p" != unsupported ]] && doctor_onepassword "$p"
   if [[ "$p" != windows ]] && command -v git >/dev/null 2>&1; then
     doctor_git_identities
   fi
@@ -1747,6 +2138,8 @@ case "$command_name" in
   doctor) cmd_doctor "$@" ;;
   stow) (($# == 0)) || die "stow takes no arguments"; dotfiles_layer ;;
   link) cmd_link "$@" ;;
+  # Internal: run by the dotctl-op-ssh-agent user service.
+  op-ssh-agent-load) cmd_op_ssh_agent_load ;;
   help) usage ;;
   version) printf 'dotctl %s\n' "$VERSION" ;;
   *) die "unknown command: $command_name (run 'dotctl help')" ;;

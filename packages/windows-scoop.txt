@@ -1,3 +1,5 @@
 # Native Windows prerequisites that are better managed by Scoop than mise.
 # GCC provides the compiler and linker required to build Tree-sitter parsers.
 gcc
+# 1Password CLI (op); integrates with the Windows 1Password app.
+1password-cli
