@@ -152,17 +152,19 @@ case "${words[0]:-} ${words[1]:-}" in
     vaults_covered && use_sa "$@"
     ((${#vaults[@]})) && need_personal "$@"
     $stdin_dash && need_personal "$@"
-    # No vault given: try the service account, fall back if it cannot see it.
+    # No vault given: look in the service account's vaults first (it must
+    # name one), and fall back to the personal account if it is not there.
     err="$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/op-err.XXXXXX")"
     trap 'rm -f -- "$err"' EXIT
-    OP_SERVICE_ACCOUNT_TOKEN="$(sa_token)" "$real" "$@" 2>"$err" && exit 0
-    status=$?
-    if grep -qiE "isn't an item|isn't a document|not found|no item|more than one|permission|not authorized" "$err"; then
-      rm -f -- "$err"; trap - EXIT
-      need_personal "$@"
-    fi
-    cat -- "$err" >&2
-    exit "$status" ;;
+    while IFS=$'\t' read -r vault_id _; do
+      [[ -n "$vault_id" ]] || continue
+      OP_SERVICE_ACCOUNT_TOKEN="$(sa_token)" "$real" "$@" --vault "$vault_id" 2>"$err" && exit 0
+      grep -qiE "isn't an item|isn't a document|not found|no item" "$err" && continue
+      cat -- "$err" >&2
+      exit 1
+    done < <(cat -- "$sa_vaults" 2>/dev/null)
+    rm -f -- "$err"; trap - EXIT
+    need_personal "$@" ;;
   "item list"|"item ls"|"document list"|"document ls")
     vaults_covered && use_sa "$@"
     need_personal "$@" ;;

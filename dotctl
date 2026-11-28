@@ -1591,7 +1591,7 @@ ensure_op_service_account() {
     return 1
   fi
   info "This machine has no 1Password app. dotctl needs a read-only service account token for the vault '$OP_VAULT'."
-  printf '  Use the item "1Password service account: dotctl %s" in your Private vault, or create one on a desktop:\n' "$host"
+  printf '  Use the item "1Password service account - dotctl %s" in your Private vault, or create one on a desktop:\n' "$host"
   printf '    op service-account create "dotctl: %s" --vault "%s:read_items"\n' "$host" "$OP_VAULT"
   read -r -s -p "Service account token (empty to skip): " token; printf '\n'
   [[ -n "$token" ]] || { warn "Skipping 1Password setup"; op_todo_service_account "$host"; return 1; }
@@ -1755,7 +1755,7 @@ ensure_git_signing() {
   if [[ ! -f "$pub" ]]; then
     $DRY_RUN || warn "No Git signing key in 1Password (SSH Key item with file name git_signing_ed25519); commits stay unsigned"
     $DRY_RUN || todo "Create the Git signing key in 1Password (commits stay unsigned until then):
-op item create --category ssh --vault \"$OP_VAULT\" --title \"SSH: Git signing\" \"file name[text]=git_signing_ed25519\"
+op item create --category ssh --vault \"$OP_VAULT\" --title \"SSH - Git signing\" \"file name[text]=git_signing_ed25519\"
 then: dotctl apply --only secrets"
     return
   fi

@@ -296,7 +296,7 @@ otherwise unmanaged `~/.ssh/config` (backup: `config.dotctl-backup.<time>`).
 - *Headless* (servers, the Raspberry Pi): a read-only service account for the
   Dev Keys vault. On the first interactive run dotctl asks for its token and
   stores it in `~/.config/op/service-account.env` (mode 600). The token of
-  `homebase` is in the Private vault ("1Password service account: dotctl
+  `homebase` is in the Private vault ("1Password service account - dotctl
   homebase"). For another machine, create one on a desktop:
   `op service-account create "dotctl: <host>" --vault "Dev Keys:read_items"`.
   The user service `dotctl-op-ssh-agent` runs an ssh-agent at
@@ -320,7 +320,7 @@ Then dotctl:
    `~/.ssh/1password/<file name>.pub` (item field *file name*);
 2. writes the documents listed in `packages/1password-files.txt` to their
    paths (mode 600), including `~/.ssh/config.d/hosts.conf` from the
-   document "SSH: hosts.conf" and the iOS/Android signing files. A file
+   document "SSH - hosts.conf" and the iOS/Android signing files. A file
    changed locally since the last sync is kept with a warning, never
    overwritten;
 3. enables SSH signing of commits and tags with the item "SSH: Git signing"
@@ -339,7 +339,7 @@ Then dotctl:
   `~/.ssh/1password/nas_ed25519.pub` with `IdentitiesOnly yes` in the hosts
   document, then run `dotctl apply --only secrets`.
 - Change hosts: edit `~/.ssh/config.d/hosts.conf`, then upload it:
-  `op document edit "SSH: hosts.conf" --vault "Dev Keys" ~/.ssh/config.d/hosts.conf`.
+  `op document edit "SSH - hosts.conf" --vault "Dev Keys" ~/.ssh/config.d/hosts.conf`.
   Other machines pick it up with their next dotctl run.
 - New signing file: `op document create <file> --vault "Dev Keys" --title "<title>" --tags signing`
   and add `<path below $HOME>|<title>` to `packages/1password-files.txt`.
