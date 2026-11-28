@@ -11,6 +11,7 @@ mise
 nvim
 omarchy-shell
 pi
+rpi-imager
 starship
 tmux
 zsh

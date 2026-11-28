@@ -19,6 +19,8 @@ jq
 libsecret
 pass
 pinentry
+# Raspberry Pi Imaging Utility.
+rpi-imager
 stow
 tmux
 tree

@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Start Raspberry Pi Imager as root on Wayland.
+#
+# rpi-imager re-executes itself through pkexec, which strips WAYLAND_DISPLAY.
+# The root instance then falls back to XWayland, has no X cookie, and aborts.
+# Elevate here instead and pass the session's display variables through.
+# The shader disk cache is disabled because the root instance would otherwise
+# leave root-owned directories in ~/.cache.
+set -euo pipefail
+
+if [[ $EUID -eq 0 ]]; then
+  exec /usr/bin/rpi-imager "$@"
+fi
+
+exec pkexec env \
+  WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-1}" \
+  XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" \
+  XDG_SESSION_TYPE=wayland \
+  QT_QPA_PLATFORM=wayland \
+  QT_DISABLE_SHADER_DISK_CACHE=1 \
+  DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=/run/user/$(id -u)/bus}" \
+  /usr/bin/rpi-imager "$@"
