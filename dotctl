@@ -1602,7 +1602,7 @@ cmd_op_ssh_agent_load() {
   while IFS=$'\t' read -r id title; do
     title="${title//\//_}"
     if (umask 077; op_cli read "op://$OP_VAULT/$id/private key?ssh-format=openssh" > "$dir/$title") \
-      && (cd "$dir" && SSH_AUTH_SOCK="$sock" ssh-add -q "./$title" 2>/dev/null); then
+      && (cd "$dir" && SSH_AUTH_SOCK="$sock" ssh-add -q "$title" 2>/dev/null); then
       count=$((count + 1))
     else
       printf 'could not load SSH key %s (%s)\n' "$title" "$id" >&2
