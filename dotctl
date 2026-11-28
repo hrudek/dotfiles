@@ -1726,15 +1726,16 @@ then: dotctl apply --only secrets"
   printf '%s namespaces="git" %s\n' "$email" "$key" > "$OP_GIT_ALLOWED_SIGNERS"
   ok "Git signs commits and tags with the 1Password key"
   # GitHub shows commits as verified once the key is registered for signing.
-  local registered
-  if registered="$(gh api user/ssh_signing_keys --paginate --jq '.[].key' 2>/dev/null)"; then
-    if grep -Fxq "$key" <<<"$registered"; then
-      ok "Git signing key is registered on GitHub"
-    else
-      run gh ssh-key add "$pub" --type signing --title "1Password: Git signing"
-    fi
+  # The list of signing keys is public; only adding one needs the gh scope.
+  local login registered
+  login="$(gh api user --jq .login 2>/dev/null || true)"
+  if [[ -n "$login" ]] && registered="$(gh api "users/$login/ssh_signing_keys" --paginate --jq '.[].key' 2>/dev/null)" \
+    && grep -Fxq "$key" <<<"$registered"; then
+    ok "Git signing key is registered on GitHub"
+  elif run gh ssh-key add "$pub" --type signing --title "1Password: Git signing" 2>/dev/null; then
+    ok "Registered the Git signing key on GitHub"
   else
-    warn "Cannot check GitHub signing keys; grant access once with: gh auth refresh -h github.com -s admin:ssh_signing_key"
+    warn "Cannot register the Git signing key on GitHub; grant access once with: gh auth refresh -h github.com -s admin:ssh_signing_key"
     todo "Let gh register the Git signing key on GitHub (commits show as Verified):
 gh auth refresh -h github.com -s admin:ssh_signing_key
 then: dotctl apply --only secrets"
