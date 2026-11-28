@@ -1159,6 +1159,32 @@ ensure_t3() {
       run sudo loginctl enable-linger "$(id -un)"
     fi
   fi
+  ensure_t3_service_path
+}
+
+# The user service starts with systemd's minimal PATH, so T3 Code would not
+# find the mise-managed agents (claude, codex, pi). A drop-in, which
+# `t3 service install` does not overwrite, puts the mise shims first.
+T3_SERVICE_DROPIN="$HOME/.config/systemd/user/t3code.service.d/dotctl-path.conf"
+
+ensure_t3_service_path() {
+  local wanted
+  wanted="$(printf '%s\n' '# Managed by dotctl: mise tools for T3 Code agents' '[Service]' \
+    'Environment=PATH=%h/.local/share/mise/shims:%h/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin')"
+  if [[ -f "$T3_SERVICE_DROPIN" && "$(<"$T3_SERVICE_DROPIN")" == "$wanted" ]]; then
+    ok "T3 Code service finds the mise tools"
+    return
+  fi
+  info "Giving the T3 Code service the mise tools on PATH"
+  if $DRY_RUN; then
+    info "Would write $T3_SERVICE_DROPIN and restart t3code.service"
+    return
+  fi
+  mkdir -p "${T3_SERVICE_DROPIN%/*}"
+  printf '%s\n' "$wanted" > "$T3_SERVICE_DROPIN"
+  run systemctl --user daemon-reload
+  # A restart stops running agent turns, so it only happens on this change.
+  run systemctl --user restart t3code.service
 }
 
 herdr_plugins_file() {
@@ -1614,6 +1640,7 @@ EOF
     if t3_service_wanted; then
       if [[ -x "$T3_BIN" ]] && t3_service_installed; then
         check_ok "T3 Code background service is installed"
+        if [[ -f "$T3_SERVICE_DROPIN" ]]; then check_ok "T3 Code service finds the mise tools"; else check_fail "T3 Code service cannot find the mise tools (run: dotctl apply --only tools)"; fi
       else
         check_fail "T3 Code background service is missing (run: dotctl apply --only tools)"
       fi

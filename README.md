@@ -311,7 +311,9 @@ from `t3.codes` when `~/.local/bin/t3` is missing; `update` runs `t3 update`,
 which asks before restarting a running service. On Omarchy the desktop app
 provides `t3` itself and is left alone. On Debian and bare-metal Ubuntu with
 systemd, `t3 service install` also sets it up as a user service, and lingering
-is enabled so it starts at boot without a login. Remote access is chosen once
+is enabled so it starts at boot without a login. A systemd drop-in
+(`t3code.service.d/dotctl-path.conf`) puts the mise shims on the service PATH,
+so T3 Code finds the mise-managed agents. Remote access is chosen once
 by hand with `t3 up`, because it signs in interactively.
 
 `dotctl apply --only integrations` publishes the T3 Code themes in
