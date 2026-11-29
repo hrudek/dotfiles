@@ -484,7 +484,7 @@ still cannot be pulled.
 ## Managed tools and integrations
 
 Portable Linux development tools, including `direnv`, are declared in
-`stow/mise/.config/mise/config.toml`. Fish and Zsh load the direnv shell hook;
+`stow/mise/.config/mise/config.toml`. Fish and Zsh load the direnv shell hook; on Linux, `dotctl` also adds a marked mise activation block to `~/.bashrc` so Bash finds the mise tools;
 project `.envrc` files still require an explicit `direnv allow`. NixOS retains
 its system-level direnv/nix-direnv integration as well. The minimal native Windows toolset is in
 `windows/mise.toml`. On Linux, `dotctl` installs mise from `mise.run` into
