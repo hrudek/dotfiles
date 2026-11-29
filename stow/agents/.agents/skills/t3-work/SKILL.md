@@ -86,4 +86,5 @@ When the topic starts, check for overlap with other active chats in this project
 
 - **Tier 4 final check:** one fresh subagent (`role:"test"`, worktree, verifier model) runs the whole Done means on the real product: on the base after merges, else on a local integration branch merging all PR tips. Failures become new units.
 - **Report** as the last message, at most 10 lines: the outcome against Done means, PRs with verdict and state (merge order if unmerged), dropped work and why, `needs-human` items with 1–3 test steps, assumptions the operator should know.
+- **Clean up**: T3 does not remove subagent worktrees. For each finished subagent of this chat, `git worktree remove` its clean worktree under `~/.t3/worktrees/<repo>/` and delete its local branch when it has no commits beyond the base or its PR merged; delete remote branches of merged PRs. Keep anything dirty or unmerged and name it in the report.
 - **Settle** this chat (`t3_thread_organize` `settle`) only when nothing is pending and no PR is open. T3 can settle a chat when a linked PR merges; if work is still pending then, `unsettle` it.
