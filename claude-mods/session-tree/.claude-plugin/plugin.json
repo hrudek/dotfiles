@@ -1,0 +1,5 @@
+{
+  "name": "session-tree",
+  "version": "0.1.0",
+  "description": "Pi's /tree for Claude Code: navigate the session tree and switch branches in place"
+}

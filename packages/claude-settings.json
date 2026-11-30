@@ -6,6 +6,7 @@
     "refreshInterval": 60
   },
   "env": {
-    "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE": "1"
+    "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE": "1",
+    "CLAUDE_CODE_PLUGIN_DIRS": "~/.claude/mods/session-tree"
   }
 }

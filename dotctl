@@ -898,6 +898,37 @@ link_claude_skills() {
   done < <(agent_skill_names)
 }
 
+# Claude Code mods (plugins with a hooks module). The engine refuses module
+# files that are links pointing outside the plugin folder, so each mod is
+# linked as a whole directory (copied on Windows), not file by file by Stow.
+# CLAUDE_CODE_PLUGIN_DIRS in packages/claude-settings.json loads them.
+CLAUDE_MODS_SRC="$REPO/claude-mods"
+CLAUDE_MODS_DIR="$HOME/.claude/mods"
+
+link_claude_mods() {
+  local dir name link
+  info "Linking Claude Code mods"
+  run mkdir -p "$CLAUDE_MODS_DIR"
+  # Drop links to mods that no longer exist in the repository.
+  for link in "$CLAUDE_MODS_DIR"/*; do
+    [[ -L "$link" ]] || continue
+    [[ "$(readlink "$link")" == "$CLAUDE_MODS_SRC"/* ]] || continue
+    [[ -e "$link" ]] || run rm -f -- "$link"
+  done
+  for dir in "$CLAUDE_MODS_SRC"/*/; do
+    [[ -d "$dir" ]] || continue
+    name="$(basename "$dir")"
+    link="$CLAUDE_MODS_DIR/$name"
+    if [[ -L "$link" ]]; then
+      [[ "$(readlink "$link")" == "$CLAUDE_MODS_SRC/$name" ]] && continue
+      run rm -f -- "$link"
+    elif [[ -e "$link" ]]; then
+      die "$link exists and is not a link; move it away so dotctl can link the mod"
+    fi
+    run ln -s "$CLAUDE_MODS_SRC/$name" "$link"
+  done
+}
+
 stow_layer() {
   local package
   local -a unstow=()
@@ -947,6 +978,7 @@ stow_layer() {
   stow -n -d "$STOW_DIR" -t "$HOME" -R agents-work
   run stow -d "$STOW_DIR" -t "$HOME" -R agents-work
   link_claude_skills
+  link_claude_mods
   if [[ " ${packages[*]} " == *" ssh "* ]]; then ensure_ssh_config_include; fi
   [[ "$(platform)" == omarchy ]] && install_omarchy_shell_plugins
   if $DRY_RUN; then ok "Dotfiles would be linked"; else ok "Dotfiles are linked"; fi
@@ -1009,6 +1041,7 @@ windows_dotfiles_layer() {
   copy_tree "$STOW_DIR/agents-work/.agents/skills" "$CLAUDE_SKILLS_DIR"
   copy_tree "$STOW_DIR/pi/.pi/agent" "$HOME/.pi/agent"
   copy_tree "$STOW_DIR/claude/.claude" "$HOME/.claude"
+  copy_tree "$REPO/claude-mods" "$HOME/.claude/mods"
   copy_tree "$STOW_DIR/herdr/.config/herdr" "$HOME/.config/herdr"
   copy_tree "$STOW_DIR/nvim/.config/nvim" "$local_appdata/nvim"
   copy_tree "$STOW_DIR/1password/.config/1Password/ssh" "$local_appdata/1Password/config/ssh"

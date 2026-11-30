@@ -396,6 +396,26 @@ Claude subscription usage. Claude Code rewrites `settings.json` itself, so
 `packages/claude-settings.json` into it with `jq` (theme, status line,
 experimental Code Mode). It also adds the `executor` MCP server at user scope.
 
+`claude-mods/session-tree` is a Claude Code mod that ports Pi's `/tree`.
+`dotctl stow` links each mod in `claude-mods/` as a whole directory into
+`~/.claude/mods/` (Claude Code refuses module files that are links pointing
+outside the plugin folder, so Stow's file-by-file links do not work), and
+`CLAUDE_CODE_PLUGIN_DIRS` in `packages/claude-settings.json` loads it in every
+session. `/tree` opens the session tree in a pane:
+`↑`/`↓` move, typing searches, `Enter` switches to the selected point (a user
+message goes back into the prompt, as in Pi), `Shift+L` sets a label,
+`Shift+T` shows label times, and `Esc` clears the search or closes the pane.
+Before switching it asks whether to summarize the branch you leave, using Pi's
+prompt. Tool calls are never shown. Claude Code does not pass Ctrl chords or
+`←`/`→` to a pane, so Pi's filter, fold, page and copy keys are missing.
+
+The switch appends an explicit `last-prompt` checkpoint to the session file
+and reloads the session in place with `/resume <id>`. Claude Code already
+keeps every branch in that file, so branches created with `/rewind` show up
+too. Labels are kept in the mod's store, not in the session file. The
+checkpoint format is internal to Claude Code, so a Claude Code update can
+break the switch.
+
 The tools layer installs the T3 Code CLI (`t3`) with the official installer
 from `t3.codes` when `~/.local/bin/t3` is missing; `update` runs `t3 update`,
 which asks before restarting a running service. On Omarchy the desktop app
