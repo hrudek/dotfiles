@@ -379,10 +379,6 @@ last. Do not keep a regular `~/.gitconfig`: Git reads it after
 warns about it). Links from the former `~/.gitconfig`/`~/.gitconfig.profile`
 layout are removed automatically.
 
-The work-only agent skills in `stow/agents-work` (e.g. `ad-query`) are linked
-on every machine as well; they fail cleanly where the company network is not
-reachable.
-
 Claude Code only reads skills from `~/.claude/skills`, a directory it also
 writes to itself. `dotctl stow` therefore links each shared skill there
 individually (`~/.claude/skills/<name>` → `~/.agents/skills/<name>`) and removes

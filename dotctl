@@ -765,7 +765,7 @@ remove_gh_generated_gitconfig() {
   run rm -f -- "$file"
 }
 
-# Platform Stow selection. agents-work is stowed separately (see stow_layer).
+# Platform Stow selection.
 stow_packages() {
   local package list="$REPO/packages/stow-common.txt"
   local -a packages=()
@@ -869,10 +869,20 @@ CLAUDE_SKILLS_DIR="$HOME/.claude/skills"
 
 agent_skill_names() {
   local dir entry
-  for dir in "$STOW_DIR/agents/.agents/skills" "$STOW_DIR/agents-work/.agents/skills"; do
-    [[ -d "$dir" ]] || continue
-    for entry in "$dir"/*; do [[ -e "$entry" ]] && basename "$entry"; done
-  done | sort -u
+  dir="$STOW_DIR/agents/.agents/skills"
+  [[ -d "$dir" ]] || return 0
+  for entry in "$dir"/*; do [[ -e "$entry" ]] && basename "$entry"; done | sort -u
+}
+
+# The work skills (stow/agents-work) moved to ~/code/work/siempelkamp-agents,
+# where they are project skills. Drop the links Stow left in ~/.agents/skills.
+remove_legacy_agents_work_links() {
+  local link
+  for link in "$HOME/.agents/skills"/*; do
+    [[ -L "$link" && "$(readlink "$link")" == */stow/agents-work/* ]] || continue
+    info "Removing legacy work skill link $link"
+    run rm -f -- "$link"
+  done
 }
 
 link_claude_skills() {
@@ -973,10 +983,7 @@ stow_layer() {
   if ((${#selected_no_folding[@]})); then
     run stow "${STOW_NO_FOLDING_ARGS[@]}" -d "$STOW_DIR" -t "$HOME" -R "${selected_no_folding[@]}"
   fi
-  # Separate call: Stow 2.4 fails to unfold ~/.agents/skills when restowing
-  # agents and agents-work together.
-  stow -n -d "$STOW_DIR" -t "$HOME" -R agents-work
-  run stow -d "$STOW_DIR" -t "$HOME" -R agents-work
+  remove_legacy_agents_work_links
   link_claude_skills
   link_claude_mods
   if [[ " ${packages[*]} " == *" ssh "* ]]; then ensure_ssh_config_include; fi
@@ -1036,9 +1043,7 @@ windows_dotfiles_layer() {
   local_appdata="$(cygpath -u "$LOCALAPPDATA")"
   info "Copying shared configuration for native Windows"
   copy_tree "$STOW_DIR/agents/.agents" "$HOME/.agents"
-  copy_tree "$STOW_DIR/agents-work/.agents" "$HOME/.agents"
   copy_tree "$STOW_DIR/agents/.agents/skills" "$CLAUDE_SKILLS_DIR"
-  copy_tree "$STOW_DIR/agents-work/.agents/skills" "$CLAUDE_SKILLS_DIR"
   copy_tree "$STOW_DIR/pi/.pi/agent" "$HOME/.pi/agent"
   copy_tree "$STOW_DIR/claude/.claude" "$HOME/.claude"
   copy_tree "$REPO/claude-mods" "$HOME/.claude/mods"
@@ -2197,10 +2202,9 @@ EOF
       packages+=("$package")
       if [[ " ${no_folding[*]} " == *" $package "* ]]; then selected_no_folding+=("$package"); else folding+=("$package"); fi
     done < <(stow_packages)
-    # Same invocations as stow_layer; agents-work is simulated separately.
+    # Same invocations as stow_layer.
     if { ((${#folding[@]} == 0)) || stow -n -d "$STOW_DIR" -t "$HOME" "${folding[@]}" >/dev/null 2>&1; } \
-      && { ((${#selected_no_folding[@]} == 0)) || stow -n "${STOW_NO_FOLDING_ARGS[@]}" -d "$STOW_DIR" -t "$HOME" "${selected_no_folding[@]}" >/dev/null 2>&1; } \
-      && stow -n -d "$STOW_DIR" -t "$HOME" agents-work >/dev/null 2>&1; then
+      && { ((${#selected_no_folding[@]} == 0)) || stow -n "${STOW_NO_FOLDING_ARGS[@]}" -d "$STOW_DIR" -t "$HOME" "${selected_no_folding[@]}" >/dev/null 2>&1; }; then
       check_ok "Stow package tree has no conflicts"
     else
       check_fail "Stow reports conflicts"
@@ -2215,7 +2219,7 @@ EOF
       check_fail "folded Stow links let applications write into the repository: ${folded[*]} (run: dotctl stow)"
     fi
     local broken=0 unmanaged=0 rel
-    for package in "${packages[@]}" agents-work; do
+    for package in "${packages[@]}"; do
       while IFS= read -r -d '' source; do
         rel="${source#"$STOW_DIR/$package/"}"; target="$HOME/$rel"
         if [[ -L "$target" && ! -e "$target" ]]; then
