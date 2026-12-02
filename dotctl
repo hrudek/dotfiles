@@ -1266,8 +1266,8 @@ tools_layer() {
 
 # T3 Code. The desktop app (Omarchy) writes its own t3 launcher, which is left
 # alone; elsewhere the official installer puts the CLI into ~/.local/bin.
-# Headless Linux (Debian, bare-metal Ubuntu) also runs it as a background
-# service, so phones and other devices can always reach it.
+# Headless Linux (Debian, Ubuntu, Ubuntu on WSL) also runs it as a background
+# service, so phones, other devices and the Windows host can always reach it.
 T3_BIN="$HOME/.local/bin/t3"
 
 t3_from_desktop_app() {
@@ -1277,7 +1277,7 @@ t3_from_desktop_app() {
 }
 
 t3_service_wanted() {
-  case "$(platform)" in debian|ubuntu) [[ -d /run/systemd/system ]] ;; *) return 1 ;; esac
+  case "$(platform)" in debian|ubuntu|ubuntu-wsl) [[ -d /run/systemd/system ]] ;; *) return 1 ;; esac
 }
 
 t3_service_installed() {
