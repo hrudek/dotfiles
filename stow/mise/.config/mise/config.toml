@@ -58,6 +58,7 @@ claude = "latest"
 codex = "latest"
 copilot = "latest"
 herdr = "latest"
+opencode = "latest"
 pi = "latest"
 
 [tasks."azure:extensions"]

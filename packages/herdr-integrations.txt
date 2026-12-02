@@ -3,3 +3,4 @@ pi
 claude
 codex
 copilot
+opencode

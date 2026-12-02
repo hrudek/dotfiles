@@ -1479,6 +1479,7 @@ sync_integrations() {
       claude) run mkdir -p "$HOME/.claude" ;;
       codex) run mkdir -p "$HOME/.codex" ;;
       copilot) run mkdir -p "$HOME/.copilot" ;;
+      opencode) run mkdir -p "$HOME/.config/opencode" ;;
     esac
     run mise exec --cd "$workdir" -- herdr integration install "$integration"
   done < <(load_list "$REPO/packages/herdr-integrations.txt")
@@ -2108,6 +2109,7 @@ claude
 codex
 copilot
 herdr
+opencode
 pi
 tree-sitter
 EOF
