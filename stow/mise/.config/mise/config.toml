@@ -65,13 +65,14 @@ starship = "latest"
 "npm:typescript" = "latest"
 "npm:typescript-language-server" = "latest"
 
-# AI/development agents
-claude = "latest"
-codex = "latest"
-copilot = "latest"
-herdr = "latest"
-opencode = "latest"
-pi = "latest"
+# AI/development agents. These tools skip the default 24h release-age delay
+# and check hourly (mise's minimum), so new releases arrive within about an hour.
+claude = { version = "latest", minimum_release_age = "0s", auto_update = "1h" }
+codex = { version = "latest", minimum_release_age = "0s", auto_update = "1h" }
+copilot = { version = "latest", minimum_release_age = "0s", auto_update = "1h" }
+herdr = { version = "latest", minimum_release_age = "0s", auto_update = "1h" }
+opencode = { version = "latest", minimum_release_age = "0s", auto_update = "1h" }
+pi = { version = "latest", minimum_release_age = "0s", auto_update = "1h" }
 
 [tasks."azure:extensions"]
 description = "Install the Azure CLI extensions used by this setup"
