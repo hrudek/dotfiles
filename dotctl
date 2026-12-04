@@ -1260,7 +1260,34 @@ tools_layer() {
     ensure_linux_bash_environment
     if [[ "$(platform)" == *-wsl ]]; then ensure_windows_herdr_wsl_prompt; fi
   fi
-  if [[ "$(platform)" != windows ]]; then ensure_t3 "${1:-apply}"; fi
+  if [[ "$(platform)" != windows ]]; then
+    ensure_mise_tool_update_service
+    ensure_t3 "${1:-apply}"
+  fi
+}
+
+# `[bootstrap.services.mise-tool-update]` in the mise config becomes a systemd
+# user unit, so it needs a running user manager (WSL without systemd has none).
+mise_tool_update_service_wanted() {
+  [[ "$(platform)" != windows && -d /run/systemd/system ]] && systemctl --user show-environment >/dev/null 2>&1
+}
+
+mise_tool_update_service_installed() {
+  local status
+  status="$(mise bootstrap services status --cd "$(mise_workdir)" --missing 2>/dev/null)" && grep -q 'mise-tool-update' <<<"$status"
+}
+
+ensure_mise_tool_update_service() {
+  if ! mise_tool_update_service_wanted; then
+    warn "systemd user services are unavailable; mise tool updates only run from shims and the shell prompt"
+    return 0
+  fi
+  if mise_tool_update_service_installed; then
+    ok "mise tool update service is installed"
+  else
+    info "Installing the mise tool update service"
+    run mise bootstrap services apply --cd "$(mise_workdir)" --yes
+  fi
 }
 
 # T3 Code. The desktop app (Omarchy) writes its own t3 launcher, which is left
@@ -2250,6 +2277,13 @@ EOF
   [[ -e "$(mise_config)" ]] && check_ok "mise configuration is present" || check_fail "mise configuration is missing"
   if command -v mise >/dev/null 2>&1; then
     if [[ -z "$(mise ls --cd "$(mise_workdir)" --missing 2>/dev/null)" ]]; then check_ok "mise tools are installed"; else check_fail "mise reports missing tools"; fi
+    if mise_tool_update_service_wanted; then
+      if mise_tool_update_service_installed; then
+        check_ok "mise tool update service is installed"
+      else
+        check_fail "mise tool update service is missing or outdated (run: dotctl apply --only tools)"
+      fi
+    fi
   fi
   if [[ "$p" != windows ]]; then
     check_cmd gh

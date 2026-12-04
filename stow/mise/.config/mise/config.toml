@@ -5,6 +5,18 @@
 # precompiled binaries instead of compiling Node.js and Python from source.
 node.compile = false
 python.compile = false
+# Keep every global tool current within its version request (python "3.13"
+# stays on 3.13.x), checking once a day. mise updates itself first; installs
+# whose packager disabled self-update (Omarchy's package) skip that part.
+tool_update.global_auto = true
+tool_update.self_update_first = true
+self_update.auto = true
+
+# Hourly background service for the updates above. `dotctl apply` installs it
+# as a systemd user unit through `mise bootstrap services apply`.
+[bootstrap.services.mise-tool-update]
+builtin = "tool-update"
+
 [tools]
 # Editors and runtimes
 neovim = "latest"
