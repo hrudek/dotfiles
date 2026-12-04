@@ -5,13 +5,14 @@ curl
 fish
 git
 gh
-# Kept only for the former Git Credential Manager gpg store (dotctl < 0.4).
-# TODO: remove gnupg, pass, and pinentry together with the GPG_TTY lines in
-# stow/fish/.config/fish/config.fish and stow/zsh/.zshrc once dropping the
-# profiles has proven itself.
+# dotctl verifies the Rex APT signing key with gpg.
 gnupg
 jq
 libsecret-tools
+# Kept only for the former Git Credential Manager gpg store (dotctl < 0.4).
+# TODO: remove pass and pinentry together with the GPG_TTY lines in
+# stow/fish/.config/fish/config.fish and stow/zsh/.zshrc once dropping the
+# profiles has proven itself.
 pass
 pinentry-curses
 stow
