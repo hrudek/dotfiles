@@ -431,6 +431,86 @@ apt_onepassword_cli() (
   run sudo apt-get install -y --no-install-recommends 1password-cli
 )
 
+# Rex (Superlogical) from its signed APT repository. The key has no public URL,
+# so it is committed and checked against its fingerprint. Debian ships an
+# unrelated package named rex, so APT is pinned to Superlogical's.
+REX_KEY_FINGERPRINT=E28636AC71905C6DDE40C1EDFAA6B80F641307A7
+
+rex_installed() {
+  [[ "$(dpkg-query -W -f='${db:Status-Abbrev}|${Maintainer}' rex 2>/dev/null)" == 'ii |Superlogical '* ]]
+}
+
+apt_rex() (
+  local arch directory fingerprint="" name target
+  local -a legacy=()
+  arch="$(dpkg --print-architecture)"
+  case "$arch" in
+    amd64|arm64) ;;
+    *) warn "Superlogical publishes no Rex package for $arch; skipping Rex"; return ;;
+  esac
+  directory="$(mktemp -d)"
+  trap 'rm -rf -- "$directory"' EXIT
+  mkdir -m 700 "$directory/gnupg"
+  if ! command -v gpg >/dev/null 2>&1; then
+    $DRY_RUN || die "gpg is required to verify packages/rex-archive-keyring.gpg; install gnupg"
+    info "Would verify packages/rex-archive-keyring.gpg once gnupg is installed"
+  else
+    fingerprint="$(GNUPGHOME="$directory/gnupg" gpg --batch --show-keys --with-colons "$REPO/packages/rex-archive-keyring.gpg" 2>/dev/null | awk -F: '$1 == "fpr" { print $10; exit }')" || true
+    [[ "$fingerprint" == "$REX_KEY_FINGERPRINT" ]] || die "packages/rex-archive-keyring.gpg does not have the fingerprint $REX_KEY_FINGERPRINT"
+  fi
+  cp "$REPO/packages/rex-archive-keyring.gpg" "$directory/keyring"
+  printf 'Types: deb\nURIs: https://pkgs.superlogical.com/rex/apt\nSuites: preview\nComponents: main\nArchitectures: %s\nSigned-By: /etc/apt/keyrings/rex-archive-keyring.gpg\n' "$arch" > "$directory/sources"
+  printf 'Package: rex\nPin: origin pkgs.superlogical.com\nPin-Priority: 1001\n\nPackage: rex\nPin: release *\nPin-Priority: -1\n' > "$directory/preferences"
+  printf 'Unattended-Upgrade::Origins-Pattern {\n  "origin=Superlogical,label=Rex";\n};\n' > "$directory/unattended-upgrades"
+  for name in keyring:/etc/apt/keyrings/rex-archive-keyring.gpg \
+    sources:/etc/apt/sources.list.d/dotctl-rex.sources \
+    preferences:/etc/apt/preferences.d/dotctl-rex \
+    unattended-upgrades:/etc/apt/apt.conf.d/52dotctl-unattended-upgrades-rex; do
+    target="${name#*:}"
+    cmp -s "$directory/${name%%:*}" "$target" && continue
+    info "Installing $target"
+    run sudo install -D -m 644 "$directory/${name%%:*}" "$target"
+  done
+  while IFS= read -r target; do
+    case "$target" in
+      /etc/apt/sources.list.d/dotctl-rex.sources|/etc/apt/sources.list.d/rex.sources) ;;
+      *) warn "$target also lists Superlogical's Rex repository; remove it if APT reports conflicting Signed-By values" ;;
+    esac
+  done < <(grep -El '^[^#]*pkgs\.superlogical\.com/rex' /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true)
+  # Hand-made files from before dotctl managed Rex; drop them only once the
+  # replacements exist, so APT always has a Rex source and pin.
+  for target in /etc/apt/sources.list.d/rex.sources /etc/apt/preferences.d/rex /etc/apt/apt.conf.d/52unattended-upgrades-rex; do
+    [[ -e "$target" ]] && legacy+=("$target")
+  done
+  if ((${#legacy[@]})); then
+    info "Removing legacy Rex APT files: ${legacy[*]}"
+    run sudo rm -f -- "${legacy[@]}"
+  fi
+  if rex_installed; then
+    ok "Rex is installed from Superlogical's APT repository"
+    return
+  fi
+  info "Installing Rex from Superlogical's APT repository"
+  run sudo apt-get update
+  run sudo apt-get install -y --no-install-recommends rex
+)
+
+doctor_rex() {
+  case "$(dpkg --print-architecture)" in amd64|arm64) ;; *) return ;; esac
+  if rex_installed; then
+    check_ok "Rex is installed from Superlogical"
+  elif [[ "$(dpkg-query -W -f='${db:Status-Abbrev}' rex 2>/dev/null)" == 'ii '* ]]; then
+    check_fail "APT package rex is not Superlogical's Rex (run: dotctl apply --only system)"
+  else
+    check_fail "Rex is missing (run: dotctl apply --only system)"
+  fi
+  if [[ -f /etc/apt/apt.conf.d/52dotctl-unattended-upgrades-rex ]]; then
+    check_ok "Rex is enabled for unattended upgrades"
+  else
+    check_fail "Rex unattended-upgrades origin is missing"
+  fi
+}
+
 omarchy_prerequisites() {
   local package
   local -a wanted=() missing=()
@@ -668,17 +748,20 @@ system_layer() {
       ubuntu_prerequisites
       apt_docker
       apt_onepassword_cli
+      apt_rex
       ;;
     debian)
       ubuntu_prerequisites
       apt_docker
       apt_onepassword_cli
+      apt_rex
       ensure_fish_login_shell
       ;;
     ubuntu-wsl)
       ubuntu_prerequisites
       apt_docker
       apt_onepassword_cli
+      apt_rex
       ensure_fish_login_shell
       ;;
     omarchy)
@@ -2172,6 +2255,7 @@ EOF
         done < <(load_list "$file")
       done < <(ubuntu_package_files)
       check_cmd mise
+      doctor_rex
       if [[ "$p" == ubuntu-wsl ]]; then
         doctor_fish_login_shell
         doctor_herdr_wsl_bridge

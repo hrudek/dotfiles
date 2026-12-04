@@ -22,7 +22,12 @@ bash ~/dotfiles/dotctl init
 ```
 
 Missing packages listed in `packages/ubuntu-essential.txt` are installed, along
-with Docker Engine, Compose and Buildx (see [Docker](#docker)). mise is
+with Docker Engine, Compose and Buildx (see [Docker](#docker)). Rex is
+installed from Superlogical's signed APT repository (amd64/arm64, `preview`
+suite): the signing key is `packages/rex-archive-keyring.gpg` and is checked
+against its fingerprint, APT is pinned to Superlogical's `rex` (Debian ships an
+unrelated package of that name), and unattended-upgrades includes the
+repository. Hand-made `rex` APT files are replaced by the `dotctl-` ones. mise is
 installed with its official installer when absent. Nix is never installed.
 Zoxide is installed as a system package, and the managed Fish and Zsh configs
 activate its `z` command automatically in new shell sessions.
