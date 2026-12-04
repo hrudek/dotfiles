@@ -508,6 +508,11 @@ its system-level direnv/nix-direnv integration as well. The minimal native Windo
 updates mise and native Windows prerequisites such as GCC, while `dotctl`
 copies the Windows mise declaration to the global config shared by Git Bash and
 PowerShell. Platform prerequisites live under `nix/`, `windows/`, and `packages/`.
+On Linux, mise also updates the global tools within their version requests
+(and itself first) once a day: the tools layer installs the
+`mise-tool-update` systemd user service with `mise bootstrap services apply`,
+and `dotctl doctor` checks it. Without a systemd user manager (WSL without
+systemd) dotctl warns and skips the service.
 Omarchy uses `packages/stow-omarchy.txt` and Ubuntu-WSL
 `packages/stow-ubuntu-wsl.txt` instead of the desktop-oriented common Stow
 selection; common packages a platform does not select are unstowed.
