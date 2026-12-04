@@ -451,7 +451,6 @@ apt_rex() (
   directory="$(mktemp -d)"
   trap 'rm -rf -- "$directory"' EXIT
   mkdir -m 700 "$directory/gnupg"
-  # gnupg comes from ubuntu-essential.txt, which a dry run does not install.
   if ! command -v gpg >/dev/null 2>&1; then
     $DRY_RUN || die "gpg is required to verify packages/rex-archive-keyring.gpg; install gnupg"
     info "Would verify packages/rex-archive-keyring.gpg once gnupg is installed"
@@ -472,7 +471,6 @@ apt_rex() (
     info "Installing $target"
     run sudo install -D -m 644 "$directory/${name%%:*}" "$target"
   done
-  # Unknown entries are left alone, but may conflict on Signed-By.
   while IFS= read -r target; do
     case "$target" in
       /etc/apt/sources.list.d/dotctl-rex.sources|/etc/apt/sources.list.d/rex.sources) ;;
@@ -480,7 +478,7 @@ apt_rex() (
     esac
   done < <(grep -El '^[^#]*pkgs\.superlogical\.com/rex' /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true)
   # Hand-made files from before dotctl managed Rex; drop them only once the
-  # replacements exist, so APT never sees a second entry for the repository.
+  # replacements exist, so APT always has a Rex source and pin.
   for target in /etc/apt/sources.list.d/rex.sources /etc/apt/preferences.d/rex /etc/apt/apt.conf.d/52unattended-upgrades-rex; do
     [[ -e "$target" ]] && legacy+=("$target")
   done
@@ -498,6 +496,7 @@ apt_rex() (
 )
 
 doctor_rex() {
+  case "$(dpkg --print-architecture)" in amd64|arm64) ;; *) return ;; esac
   if rex_installed; then
     check_ok "Rex is installed from Superlogical"
   elif [[ "$(dpkg-query -W -f='${db:Status-Abbrev}' rex 2>/dev/null)" == 'ii '* ]]; then
