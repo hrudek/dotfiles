@@ -841,7 +841,6 @@ remove_omarchy_default_dotfiles() {
     "$HOME/.config/nvim"
     "$HOME/.config/omarchy/shell.json"
     "$HOME/.config/starship.toml"
-    "$HOME/.config/tmux"
   )
   for path in "${paths[@]}"; do
     [[ -e "$path" || -L "$path" ]] || continue

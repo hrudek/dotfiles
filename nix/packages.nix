@@ -40,7 +40,6 @@ let
 
     # Terminal
     fish
-    tmux
 
     # Neovim plugin build dependencies
     gcc

@@ -11,5 +11,4 @@ mise
 nvim
 pi
 starship
-tmux
 zsh

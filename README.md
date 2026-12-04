@@ -75,8 +75,8 @@ replacing its bindings and look-and-feel with the converted i3 workflow. Zoxide 
 Zsh configs activate its `z` command automatically in new shell sessions.
 X-oriented Stow packages such as i3, i3status, Polybar, Rofi, and Flameshot are
 not selected. Before Stow runs, `dotctl` removes the superseded
-stock Ghostty, Git, Herdr, Hyprland, mise, Neovim, Omarchy shell, Starship,
-and tmux configuration paths; managed symlinks and Herdr state files are
+stock Ghostty, Git, Herdr, Hyprland, mise, Neovim, Omarchy shell, and
+Starship configuration paths; managed symlinks and Herdr state files are
 preserved on subsequent runs.
 
 The Omarchy system layer also compares energy settings before changing them:

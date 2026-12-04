@@ -26,7 +26,6 @@ pinentry
 # Raspberry Pi Imaging Utility.
 rpi-imager
 stow
-tmux
 tree
 unzip
 wget
