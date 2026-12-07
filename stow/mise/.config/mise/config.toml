@@ -65,6 +65,8 @@ starship = "latest"
 "npm:typescript" = "latest"
 "npm:typescript-language-server" = "latest"
 
+kubeconform = "latest"
+
 # AI/development agents. These tools skip the default 24h release-age delay
 # and check hourly (mise's minimum), so new releases arrive within about an hour.
 claude = { version = "latest", minimum_release_age = "0s", auto_update = "1h" }
