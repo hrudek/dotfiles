@@ -2,5 +2,6 @@
 # Claude subscription provider for Pi.
 git:github.com/dmmulroy/pi-claude-cli
 # Web search and page fetching (zero-config via Exa MCP; optional keys in
-# ~/.pi/agent/web-search.json, which must stay untracked).
+# ~/.pi/agent/web-search.json, which must stay untracked). dotctl skips and
+# removes it where Omarchy's Pi extension already provides web_search.
 npm:pi-web-access

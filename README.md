@@ -537,7 +537,9 @@ Integration and plugin sources are also declared in `packages/`. `dotctl`
 installs and updates them idempotently as part of the normal apply flow.
 This includes Pi packages from `packages/pi-packages.txt` (for example the
 `pi-web-access` web search), which `dotctl` installs with `pi install` into
-`~/.pi/agent/settings.json`; `dotctl doctor` reports missing ones. Optional
+`~/.pi/agent/settings.json`; `dotctl doctor` reports missing ones. Where
+Omarchy's own Pi extension already registers `web_search`, `dotctl` removes
+`pi-web-access` instead, because Pi refuses to start on duplicate tool names. Optional
 web search API keys belong in the untracked `~/.pi/agent/web-search.json`.
 
 Pi extensions with a `package.json` under `stow/pi/.pi/agent/extensions/`

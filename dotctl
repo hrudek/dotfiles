@@ -137,6 +137,17 @@ platform() {
   esac
 }
 
+# Succeeds when a Pi package from packages/pi-packages.txt must not be
+# installed because another extension already registers its tools. Pi aborts
+# at startup on duplicate tool names.
+pi_package_superseded() {
+  case "$1" in
+    # Omarchy ships its own web_search and web_fetch Pi tools.
+    npm:pi-web-access) [[ -e "$HOME/.pi/agent/extensions/omarchy/extensions/web-search.ts" ]] ;;
+    *) return 1 ;;
+  esac
+}
+
 ensure_windows_home() {
   [[ "$(platform)" == windows ]] || return 0
   if $DRY_RUN; then
@@ -1644,8 +1655,20 @@ sync_integrations() {
   done < <(load_list "$REPO/packages/herdr-integrations.txt")
   info "Syncing Pi packages"
   # `pi install` is idempotent: it updates an existing install and never
-  # duplicates the entry in ~/.pi/agent/settings.json.
-  while IFS= read -r source; do run mise exec --cd "$workdir" -- pi install "$source"; done < <(load_list "$REPO/packages/pi-packages.txt")
+  # duplicates the entry in ~/.pi/agent/settings.json. A superseded package is
+  # removed instead, because Pi refuses to start on duplicate tool names.
+  local pi_list
+  pi_list="$(mise exec --cd "$workdir" -- pi list 2>/dev/null || true)"
+  while IFS= read -r source; do
+    if pi_package_superseded "$source"; then
+      if grep -Fxq "  $source" <<< "$pi_list"; then
+        info "Removing Pi package $source (superseded by Omarchy's Pi extension)"
+        run mise exec --cd "$workdir" -- pi remove "$source"
+      fi
+      continue
+    fi
+    run mise exec --cd "$workdir" -- pi install "$source"
+  done < <(load_list "$REPO/packages/pi-packages.txt")
   sync_claude
   sync_t3_themes
   sync_t3_settings
@@ -2445,13 +2468,21 @@ EOF
     local pi_list pi_source
     local -a missing_pi_packages=()
     pi_list="$(mise exec --cd "$(mise_workdir)" -- pi list 2>/dev/null || true)"
+    local -a conflicting_pi_packages=()
     while IFS= read -r pi_source; do
+      if pi_package_superseded "$pi_source"; then
+        grep -Fxq "  $pi_source" <<< "$pi_list" && conflicting_pi_packages+=("$pi_source")
+        continue
+      fi
       grep -Fxq "  $pi_source" <<< "$pi_list" || missing_pi_packages+=("$pi_source")
     done < <(load_list "$REPO/packages/pi-packages.txt")
     if ((${#missing_pi_packages[@]} == 0)); then
       check_ok "Pi packages are installed"
     else
       check_fail "Pi packages missing: ${missing_pi_packages[*]} (run: dotctl apply --only integrations)"
+    fi
+    if ((${#conflicting_pi_packages[@]} > 0)); then
+      check_fail "Pi packages conflict with Omarchy's Pi extension: ${conflicting_pi_packages[*]} (run: dotctl apply --only integrations)"
     fi
   fi
 
