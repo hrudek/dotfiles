@@ -1,0 +1,58 @@
+#!/bin/bash
+# Managed by dotfiles (dotctl).
+#
+# This laptop wakes from s2idle by itself (ACPI GPE events) while the lid is
+# closed. systemd-sleep treats such a wake as a user wake and abandons
+# suspend-then-hibernate, logind suspends again because the lid is still
+# closed, and HibernateDelaySec starts over, so the machine never hibernates.
+# After every wake from a suspend, hibernate instead if the lid is still closed,
+# the machine is on battery, and it has been asleep for at least MIN_SECONDS
+# since the first suspend of this chain.
+
+MIN_SECONDS=600
+STATE=/run/dotfiles-lid-sleep-since
+
+lid_closed() {
+  local state
+  for state in /proc/acpi/button/lid/*/state; do
+    [[ -r $state && $(<"$state") == *closed* ]] && return 0
+  done
+  return 1
+}
+
+on_external_power() {
+  local supply
+  for supply in /sys/class/power_supply/*; do
+    [[ -r $supply/online && -r $supply/type ]] || continue
+    [[ $(<"$supply/type") == Mains || $(<"$supply/type") == USB ]] || continue
+    [[ $(<"$supply/online") == 1 ]] && return 0
+  done
+  return 1
+}
+
+phase=$1
+action=${SYSTEMD_SLEEP_ACTION:-$2}
+
+case "$phase/$action" in
+  pre/suspend)
+    [[ -f $STATE ]] || date +%s >"$STATE"
+    ;;
+  post/suspend)
+    if ! lid_closed || on_external_power || [[ ! -f $STATE ]]; then
+      rm -f "$STATE"
+      exit 0
+    fi
+    since=$(<"$STATE")
+    if (( $(date +%s) - since >= MIN_SECONDS )); then
+      echo "Woke with lid closed on battery after $(( ($(date +%s) - since) / 60 )) min; hibernating"
+      # Runs after this sleep operation has finished, before logind's own
+      # lid recheck suspends again.
+      systemd-run --quiet --no-block --collect --on-active=2 \
+        /usr/bin/systemctl hibernate
+    fi
+    ;;
+  post/hibernate)
+    rm -f "$STATE"
+    ;;
+esac
+exit 0

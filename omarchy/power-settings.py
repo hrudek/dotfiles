@@ -99,7 +99,7 @@ def main():
         valid = 100 >= low > critical > action > 0
     except ValueError:
         valid = False
-    if not valid or desired["UsePercentageForPolicy"] != "true" or desired["CriticalPowerAction"] != "Auto":
+    if not valid or desired["UsePercentageForPolicy"] != "true" or desired["CriticalPowerAction"] not in ("Auto", "Hibernate"):
         parser.error("invalid UPower policy or thresholds")
     # Do not silently invent a configuration if the service is not installed.
     text = args.target.read_text()

@@ -23,6 +23,8 @@ jq
 libsecret
 pass
 pinentry
+# Idle-on-battery sleep (stow/hypr/.config/hypr/hypridle.conf).
+hypridle
 # Raspberry Pi Imaging Utility.
 rpi-imager
 stow

@@ -569,6 +569,55 @@ ensure_omarchy_power_settings() {
   fi
 }
 
+# Lid/idle sleep policy: systemd drop-ins and the system-sleep hook from
+# omarchy/systemd/ are copied to /etc/systemd/<dir>/ after confirmation, and hypridle (idle sleep on battery,
+# configured in stow/hypr) runs as a user service.
+ensure_omarchy_sleep_settings() {
+  local source target changed=() logind_changed=false
+  info "Comparing systemd sleep settings"
+  for source in "$REPO"/omarchy/systemd/*.conf.d/*.conf "$REPO"/omarchy/systemd/system-sleep/*; do
+    target="/etc/systemd/${source#"$REPO/omarchy/systemd/"}"
+    if cmp -s "$source" "$target" && { [[ ! -x "$source" ]] || [[ -x "$target" ]]; }; then continue; fi
+    changed+=("$source")
+    if [[ -f "$target" ]]; then
+      info "Differs: $target"
+      diff -u "$target" "$source" || true
+    else
+      info "Missing: $target"
+    fi
+  done
+  if ((${#changed[@]} == 0)); then
+    ok "systemd sleep settings match the repository"
+  elif $DRY_RUN; then
+    info "Would ask before installing the systemd sleep settings"
+  elif confirm "Install these systemd sleep settings?"; then
+    for source in "${changed[@]}"; do
+      target="/etc/systemd/${source#"$REPO/omarchy/systemd/"}"
+      if [[ -x "$source" ]]; then
+        run sudo install -D -m 0755 "$source" "$target"
+      else
+        run sudo install -D -m 0644 "$source" "$target"
+      fi
+      [[ "$target" == */logind.conf.d/* ]] && logind_changed=true
+    done
+    # logind rereads its configuration on SIGHUP without ending sessions.
+    if $logind_changed; then run sudo systemctl kill -s HUP systemd-logind; fi
+    ok "systemd sleep settings installed"
+  else
+    warn "Keeping current systemd sleep settings"
+  fi
+
+  if systemctl --user is-enabled --quiet hypridle.service 2>/dev/null; then
+    ok "hypridle user service is enabled"
+  else
+    run systemctl --user enable --quiet hypridle.service
+    ok "hypridle user service enabled"
+  fi
+  if [[ -f "$HOME/.config/hypr/hypridle.conf" ]] && ! systemctl --user is-active --quiet hypridle.service 2>/dev/null; then
+    run systemctl --user start hypridle.service || warn "hypridle starts with the next graphical session"
+  fi
+}
+
 ensure_fish_login_shell() {
   local user fish_shell passwd_entry current_shell
   user="$(id -un)"
@@ -769,6 +818,7 @@ system_layer() {
       ensure_docker_service
       ensure_docker_group
       ensure_omarchy_power_settings
+      ensure_omarchy_sleep_settings
       ensure_fish_login_shell
       ;;
     nixos|nixos-wsl)
@@ -2272,6 +2322,12 @@ EOF
       else
         check_fail "Omarchy workspace plugin differs from the repository"
       fi
+      local sleep_source sleep_target
+      for sleep_source in "$REPO"/omarchy/systemd/*.conf.d/*.conf "$REPO"/omarchy/systemd/system-sleep/*; do
+        sleep_target="/etc/systemd/${sleep_source#"$REPO/omarchy/systemd/"}"
+        if cmp -s "$sleep_source" "$sleep_target"; then check_ok "systemd sleep setting: $sleep_target"; else check_fail "systemd sleep setting differs or is missing: $sleep_target"; fi
+      done
+      if systemctl --user is-active --quiet hypridle.service 2>/dev/null; then check_ok "hypridle is running"; else check_fail "hypridle is not running"; fi
       doctor_fish_login_shell
       ;;
     nixos|nixos-wsl)

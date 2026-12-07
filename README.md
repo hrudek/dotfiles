@@ -86,8 +86,19 @@ preserved on subsequent runs.
 
 The Omarchy system layer also compares energy settings before changing them:
 `omarchy/power-settings.conf` declares the UPower policy (20% low, 7% critical,
-5% automatic protection, `CriticalPowerAction=Auto`), and `dotctl` requests that
-the screensaver be disabled. Each group of differences is displayed as
+5% automatic hibernation, `CriticalPowerAction=Hibernate`), and `dotctl` requests that
+the screensaver be disabled. The sleep policy keeps a laptop on battery from
+draining in s2idle: `omarchy/systemd/` holds logind and sleep drop-ins (lid
+closed on battery → `suspend-then-hibernate`, hibernation after 30 minutes,
+plain suspend on external power, `HibernateMode=shutdown`) and a
+`system-sleep` hook, which are shown as a diff and installed into
+`/etc/systemd/` after confirmation. The hook exists because the laptop wakes
+from s2idle by itself, which makes systemd abandon `suspend-then-hibernate`;
+any wake with the lid still closed on battery at least 10 minutes after the
+first suspend hibernates instead. The `hypridle` user service
+(`stow/hypr/.config/hypr/hypridle.conf`) runs `suspend-then-hibernate` after
+15 idle minutes on battery and hibernates after 30 awake idle minutes, unless
+Omarchy's stay-awake toggle is on. Each group of differences is displayed as
 current → repository and requires confirmation; declining or running without
 an interactive terminal preserves the existing settings. `--yes` accepts these
 prompts, while `--dry-run` only displays differences without prompting or writing.
