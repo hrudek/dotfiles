@@ -983,7 +983,6 @@ remove_omarchy_default_dotfiles() {
     "$HOME/.config/hypr"
     "$HOME/.config/mise/config.toml"
     "$HOME/.config/nvim"
-    "$HOME/.config/omarchy/shell.json"
     "$HOME/.config/starship.toml"
   )
   for path in "${paths[@]}"; do
@@ -1003,6 +1002,65 @@ install_omarchy_shell_plugins() {
   run rm -rf -- "$target"
   run mkdir -p "$target"
   run cp -a "$source/." "$target/"
+}
+
+# The Omarchy shell owns ~/.config/omarchy/shell.json: it saves it with atomic
+# writes (replacing a link with a regular file) and recreates it from its
+# defaults when it is missing, so the file cannot be linked with Stow. The
+# managed keys are merged in instead; the shell hot-reloads the file. The bar
+# is replaced as a whole because its layout is a set of arrays.
+OMARCHY_SHELL_SETTINGS="$HOME/.config/omarchy/shell.json"
+OMARCHY_SHELL_DEFAULTS="/usr/share/omarchy/config/omarchy/shell.json"
+OMARCHY_SHELL_MERGE='.[1] as $managed | .[0] * $managed | .bar = $managed.bar'
+
+# shell.json used to be a Stow link into stow/omarchy-shell. Its content is
+# kept as a regular file, so the shell never falls back to its defaults.
+remove_legacy_omarchy_shell_link() {
+  local link="$OMARCHY_SHELL_SETTINGS"
+  [[ -L "$link" && "$(readlink "$link")" == */stow/omarchy-shell/* ]] || return 0
+  info "Replacing legacy Stow link $link with a regular file"
+  if [[ -f "$link" ]]; then
+    run cp --remove-destination -- "$(readlink -f "$link")" "$link"
+  else
+    run rm -f -- "$link"
+  fi
+}
+
+omarchy_shell_settings_merged() {
+  local current='{}'
+  if [[ -s "$OMARCHY_SHELL_SETTINGS" ]]; then
+    current="$(<"$OMARCHY_SHELL_SETTINGS")"
+  elif [[ -s "$OMARCHY_SHELL_DEFAULTS" ]]; then
+    current="$(<"$OMARCHY_SHELL_DEFAULTS")"
+  fi
+  jq -s "$OMARCHY_SHELL_MERGE" <(printf '%s\n' "$current") "$REPO/packages/omarchy-shell.json"
+}
+
+sync_omarchy_shell_settings() {
+  local managed="$REPO/packages/omarchy-shell.json" merged current='{}'
+  info "Syncing Omarchy shell settings"
+  if ! command -v jq >/dev/null 2>&1; then
+    warn "jq is missing; skipping Omarchy shell settings"
+    return
+  fi
+  [[ -s "$OMARCHY_SHELL_SETTINGS" ]] && current="$(<"$OMARCHY_SHELL_SETTINGS")"
+  merged="$(omarchy_shell_settings_merged)" || die "cannot merge $managed into $OMARCHY_SHELL_SETTINGS"
+  if [[ "$(jq -S . <<< "$current")" == "$(jq -S . <<< "$merged")" ]]; then
+    ok "Omarchy shell settings match the repository"
+    return
+  fi
+  # Changes made in the shell (or by Omarchy migrations) to managed keys are
+  # overwritten; show them so they can be carried over into the repository.
+  if [[ "$current" != '{}' ]]; then
+    warn "$OMARCHY_SHELL_SETTINGS differs from $managed (current → repository):"
+    diff -u --label current --label repository <(jq -S . <<< "$current") <(jq -S . <<< "$merged") >&2 || true
+  fi
+  if $DRY_RUN; then
+    show_cmd jq -s "$OMARCHY_SHELL_MERGE" "$OMARCHY_SHELL_SETTINGS" "$managed"
+    return
+  fi
+  mkdir -p "${OMARCHY_SHELL_SETTINGS%/*}"
+  printf '%s\n' "$merged" > "$OMARCHY_SHELL_SETTINGS.tmp" && mv -f "$OMARCHY_SHELL_SETTINGS.tmp" "$OMARCHY_SHELL_SETTINGS"
 }
 
 # Claude Code reads skills only from ~/.claude/skills, which it also writes to
@@ -1096,7 +1154,10 @@ remove_unmanaged_opencode_config() {
 stow_layer() {
   local package
   local -a unstow=()
-  [[ "$(platform)" == omarchy ]] && remove_omarchy_default_dotfiles
+  if [[ "$(platform)" == omarchy ]]; then
+    remove_omarchy_default_dotfiles
+    remove_legacy_omarchy_shell_link
+  fi
   need stow
   local -a packages=() folding=() no_folding=() selected_no_folding=()
   while IFS= read -r package; do no_folding+=("$package"); done < <(stow_no_folding_packages)
@@ -1143,7 +1204,10 @@ stow_layer() {
   link_claude_skills
   link_claude_mods
   if [[ " ${packages[*]} " == *" ssh "* ]]; then ensure_ssh_config_include; fi
-  [[ "$(platform)" == omarchy ]] && install_omarchy_shell_plugins
+  if [[ "$(platform)" == omarchy ]]; then
+    install_omarchy_shell_plugins
+    sync_omarchy_shell_settings
+  fi
   if $DRY_RUN; then ok "Dotfiles would be linked"; else ok "Dotfiles are linked"; fi
 }
 
@@ -2384,6 +2448,12 @@ EOF
         check_ok "Omarchy workspace plugin matches the repository"
       else
         check_fail "Omarchy workspace plugin differs from the repository"
+      fi
+      if [[ -f "$OMARCHY_SHELL_SETTINGS" && ! -L "$OMARCHY_SHELL_SETTINGS" ]] \
+        && [[ "$(jq -S . "$OMARCHY_SHELL_SETTINGS" 2>/dev/null)" == "$(omarchy_shell_settings_merged 2>/dev/null | jq -S .)" ]]; then
+        check_ok "Omarchy shell settings match the repository"
+      else
+        check_fail "Omarchy shell settings differ from the repository"
       fi
       local sleep_source sleep_target
       for sleep_source in "$REPO"/omarchy/systemd/*.conf.d/*.conf "$REPO"/omarchy/systemd/system-sleep/*; do

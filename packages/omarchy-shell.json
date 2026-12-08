@@ -5,8 +5,7 @@
   },
   "bar": {
     "position": "top",
-    "transparent": true,
-    "centerAnchor": "omarchy.clock",
+    "background": "none",
     "layout": {
       "left": [
         {
@@ -16,7 +15,7 @@
           "id": "hrudek.workspaces"
         }
       ],
-      "center": [
+      "centerBegin": [
         {
           "id": "omarchy.indicators",
           "items": [
@@ -26,12 +25,41 @@
             "Dnd",
             "StayAwake"
           ]
-        },
+        }
+      ],
+      "center": [
         {
           "id": "omarchy.clock",
           "format": "dddd HH:mm",
           "formatAlt": "d MMMM 'W'ww yyyy",
           "verticalFormat": "HH\n—\nmm"
+        }
+      ],
+      "centerEnd": [
+        {
+          "id": "omarchy.elsewhen",
+          "cities": [
+            {
+              "name": "Berlin",
+              "zone": "Europe/Berlin"
+            },
+            {
+              "name": "Dubai",
+              "zone": "Asia/Dubai"
+            },
+            {
+              "name": "Tokyo",
+              "zone": "Asia/Tokyo"
+            },
+            {
+              "name": "Los Angeles",
+              "zone": "America/Los_Angeles"
+            },
+            {
+              "name": "New York",
+              "zone": "America/New_York"
+            }
+          ]
         },
         {
           "id": "omarchy.keyboard-layout"
@@ -51,6 +79,9 @@
           "id": "omarchy.tailscale"
         },
         {
+          "id": "omarchy.camera"
+        },
+        {
           "id": "omarchy.agents"
         },
         {
@@ -58,6 +89,9 @@
         },
         {
           "id": "omarchy.network"
+        },
+        {
+          "id": "omarchy.mv7plus"
         },
         {
           "id": "omarchy.audio"
@@ -70,6 +104,5 @@
         }
       ]
     }
-  },
-  "plugins": []
+  }
 }

@@ -73,14 +73,21 @@ new shell takes effect after logging out and back in. The existing system
 development toolset, including Pi. The Omarchy setup installs Ghostty and
 applies the repository's Ghostty, Hyprland, and Omarchy shell configurations.
 The shell configuration includes the custom workspace widget and top-bar
-layout. `shell.json` is linked with Stow; the plugin is copied into Omarchy's
+layout. The shell saves `~/.config/omarchy/shell.json` itself with atomic
+writes (replacing a symlink with a regular file) and recreates it from its
+defaults when it is missing, so it is not linked with Stow: `dotctl stow`
+merges the managed keys from `packages/omarchy-shell.json` into it with `jq`
+(the `bar` object is replaced as a whole, other keys such as `dock` stay as
+the shell wrote them) and prints a diff when it overwrites changes made in the
+shell; the shell hot-reloads the file. Carry bar changes made in the shell
+over into `packages/omarchy-shell.json` to keep them. The plugin is copied into Omarchy's
 plugin directory because Omarchy plugin validation rejects symlinks. The
 Hyprland setup keeps Omarchy's Wayland services and shell while
 replacing its bindings and look-and-feel with the converted i3 workflow. Zoxide is installed as a system package, and the managed Fish and
 Zsh configs activate its `z` command automatically in new shell sessions.
 X-oriented Stow packages such as i3, i3status, Polybar, Rofi, and Flameshot are
 not selected. Before Stow runs, `dotctl` removes the superseded
-stock Ghostty, Git, Herdr, Hyprland, mise, Neovim, Omarchy shell, and
+stock Ghostty, Git, Herdr, Hyprland, mise, Neovim, and
 Starship configuration paths; managed symlinks and Herdr state files are
 preserved on subsequent runs.
 
@@ -105,7 +112,7 @@ prompts, while `--dry-run` only displays differences without prompting or writin
 Matching settings cause no writes or service restarts. Confirmed UPower changes
 use `sudo`, create a timestamped backup of `/etc/UPower/UPower.conf`, preserve
 unrelated settings, and restart UPower. The screensaver setting uses Omarchy's
-persistent toggle; the five-minute lock in the Stow-managed `shell.json` is
+persistent toggle; the five-minute lock in the managed `shell.json` keys is
 unchanged. Run `dotctl apply --only system` to compare/apply these settings;
 they also run during `init`, full `apply`, and `update`. This confirmation
 behavior is specific to these energy settings, not a change to Stow handling.
