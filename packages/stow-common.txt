@@ -12,6 +12,7 @@ i3
 i3status
 mise
 nvim
+opencode
 pi
 polybar
 rofi

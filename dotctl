@@ -1082,6 +1082,17 @@ link_claude_mods() {
   done
 }
 
+# OpenCode creates ~/.config/opencode/opencode.json on first start. A copy
+# identical to the managed file is removed so Stow can link it; a differing one
+# is left for Stow to report as a conflict.
+remove_unmanaged_opencode_config() {
+  local target="$HOME/.config/opencode/opencode.json"
+  [[ -f "$target" && ! -L "$target" ]] || return 0
+  cmp -s "$target" "$STOW_DIR/opencode/.config/opencode/opencode.json" || return 0
+  info "Replacing unmanaged $target with the managed link"
+  run rm -f -- "$target"
+}
+
 stow_layer() {
   local package
   local -a unstow=()
@@ -1103,6 +1114,8 @@ stow_layer() {
   while IFS= read -r package; do
     [[ " ${packages[*]} " == *" $package "* ]] || unstow+=("$package")
   done < <(load_list "$REPO/packages/stow-common.txt")
+
+  if [[ " ${packages[*]} " == *" opencode "* ]]; then remove_unmanaged_opencode_config; fi
 
   local -a stow_args=()
   ((${#unstow[@]})) && stow_args+=(-D "${unstow[@]}")
@@ -1191,6 +1204,7 @@ windows_dotfiles_layer() {
   copy_tree "$STOW_DIR/claude/.claude" "$HOME/.claude"
   copy_tree "$REPO/claude-mods" "$HOME/.claude/mods"
   copy_tree "$STOW_DIR/herdr/.config/herdr" "$HOME/.config/herdr"
+  copy_tree "$STOW_DIR/opencode/.config/opencode" "$HOME/.config/opencode"
   copy_tree "$STOW_DIR/nvim/.config/nvim" "$local_appdata/nvim"
   copy_tree "$STOW_DIR/1password/.config/1Password/ssh" "$local_appdata/1Password/config/ssh"
   run mkdir -p "$HOME/.claude" "$HOME/.codex" "$HOME/.copilot" "$HOME/.local/bin"
@@ -1554,6 +1568,31 @@ sync_claude() {
   fi
 }
 
+# OpenCode V2 keeps its TUI settings in ~/.config/opencode/cli.json, which the
+# Herdr integration also writes to (plugins), so the managed keys are merged in.
+OPENCODE_CLI_SETTINGS="$HOME/.config/opencode/cli.json"
+
+sync_opencode_settings() {
+  local managed="$REPO/packages/opencode-cli.json" merged current='{}'
+  info "Syncing OpenCode settings"
+  if ! command -v jq >/dev/null 2>&1; then
+    warn "jq is missing; skipping OpenCode settings"
+    return
+  fi
+  [[ -s "$OPENCODE_CLI_SETTINGS" ]] && current="$(<"$OPENCODE_CLI_SETTINGS")"
+  merged="$(jq -s '.[0] * .[1]' <(printf '%s\n' "$current") "$managed")" || die "cannot merge $managed into $OPENCODE_CLI_SETTINGS"
+  if [[ "$(jq -S . <<< "$current")" == "$(jq -S . <<< "$merged")" ]]; then
+    ok "OpenCode settings match the repository"
+    return
+  fi
+  if $DRY_RUN; then
+    show_cmd jq -s '.[0] * .[1]' "$OPENCODE_CLI_SETTINGS" "$managed"
+    return
+  fi
+  mkdir -p "${OPENCODE_CLI_SETTINGS%/*}"
+  (umask 077 && printf '%s\n' "$merged" > "$OPENCODE_CLI_SETTINGS.tmp") && mv -f "$OPENCODE_CLI_SETTINGS.tmp" "$OPENCODE_CLI_SETTINGS"
+}
+
 # T3 Code writes ~/.t3/userdata/settings.json itself, so the managed keys are
 # merged in. Without an explicit entry the Pi provider stays disabled.
 T3_SETTINGS="$HOME/.t3/userdata/settings.json"
@@ -1670,6 +1709,7 @@ sync_integrations() {
     run mise exec --cd "$workdir" -- pi install "$source"
   done < <(load_list "$REPO/packages/pi-packages.txt")
   sync_claude
+  sync_opencode_settings
   sync_t3_themes
   sync_t3_settings
   sync_t3_projects

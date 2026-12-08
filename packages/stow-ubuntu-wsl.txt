@@ -9,6 +9,7 @@ gitconfig
 herdr
 mise
 nvim
+opencode
 pi
 starship
 zsh

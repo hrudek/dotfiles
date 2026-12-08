@@ -408,6 +408,15 @@ Claude subscription usage. Claude Code rewrites `settings.json` itself, so
 `packages/claude-settings.json` into it with `jq` (theme, status line,
 experimental Code Mode). It also adds the `executor` MCP server at user scope.
 
+`stow/opencode` links OpenCode's `~/.config/opencode/opencode.json` (system
+theme, no self-update since mise updates OpenCode) file by file, because the
+Herdr integration installs its plugins into the same directory. An unmanaged
+`opencode.json` identical to the repository's is replaced by the link. OpenCode
+V2 keeps its TUI settings in `cli.json`, where Herdr also registers its plugin,
+so `dotctl apply --only integrations` merges the managed keys from
+`packages/opencode-cli.json` into it with `jq`. `service.json` (remote access
+password) stays local.
+
 `claude-mods/session-tree` is a Claude Code mod that ports Pi's `/tree`.
 `dotctl stow` links each mod in `claude-mods/` as a whole directory into
 `~/.claude/mods/` (Claude Code refuses module files that are links pointing

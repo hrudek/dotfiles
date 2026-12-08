@@ -11,6 +11,7 @@ herdr
 mise
 nvim
 omarchy-shell
+opencode
 pi
 rpi-imager
 ssh
