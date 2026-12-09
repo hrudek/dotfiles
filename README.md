@@ -451,7 +451,9 @@ provides `t3` itself and is left alone. On Debian and bare-metal Ubuntu with
 systemd, `t3 service install` also sets it up as a user service, and lingering
 is enabled so it starts at boot without a login. A systemd drop-in
 (`t3code.service.d/dotctl-path.conf`) puts the mise shims on the service PATH,
-so T3 Code finds the mise-managed agents. The integrations layer adds this
+so T3 Code finds the mise-managed agents. Under WSL it also appends the
+Windows directories (`System32`, `WindowsPowerShell\v1.0`, `Windows`) that
+exist, after the Linux ones, so agents find `powershell.exe`. The integrations layer adds this
 repository and every Git repository directly below `~/code` as a T3 Code
 project, since the server does
 not discover them itself; projects T3 Code already knows, including ones
