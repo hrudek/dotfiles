@@ -1689,9 +1689,17 @@ ensure_t3() {
 T3_SERVICE_DROPIN="$HOME/.config/systemd/user/t3code.service.d/dotctl-path.conf"
 
 ensure_t3_service_path() {
-  local wanted
-  wanted="$(printf '%s\n' '# Managed by dotctl: mise tools for T3 Code agents' '[Service]' \
-    'Environment=PATH=%h/.local/share/mise/shims:%h/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin')"
+  local wanted drive dir
+  local path='%h/.local/share/mise/shims:%h/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
+  # Under WSL agents also need powershell.exe: append the Windows directories
+  # as add_wsl_windows_path does, last so Linux tools keep precedence.
+  if is_wsl; then
+    drive="$(wsl_windows_drive)"
+    for dir in "$drive/Windows/System32" "$drive/Windows/System32/WindowsPowerShell/v1.0" "$drive/Windows"; do
+      if [[ -d "$dir" ]]; then path="$path:$dir"; fi
+    done
+  fi
+  wanted="$(printf '%s\n' '# Managed by dotctl: mise tools for T3 Code agents' '[Service]' "Environment=PATH=$path")"
   if [[ -f "$T3_SERVICE_DROPIN" && "$(<"$T3_SERVICE_DROPIN")" == "$wanted" ]]; then
     ok "T3 Code service finds the mise tools"
     return
