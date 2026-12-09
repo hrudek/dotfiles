@@ -458,8 +458,7 @@ the Linux ones, so agents find `powershell.exe`. The integrations layer adds
 this repository and every Git repository directly below `~/code` as a T3 Code
 project, since the server does not discover them itself; projects T3 Code
 already knows, including ones removed in the app, are never re-added. Remote
-access is chosen once
-by hand with `t3 up`, because it signs in interactively.
+access is chosen once by hand with `t3 up`, because it signs in interactively.
 
 `dotctl apply --only integrations` publishes the T3 Code themes in
 `packages/t3-themes/` (Catppuccin Macchiato) into `~/.t3/userdata/themes/`.
