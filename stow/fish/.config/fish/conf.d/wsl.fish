@@ -1,7 +1,28 @@
 # WSL-only shell integration and Windows interoperability helpers.
 # Fish loads conf.d snippets automatically before config.fish.
-if not set -q WSL_DISTRO_NAME
+# WSL login shells (`login -- user`) lack WSL_DISTRO_NAME; check the runtime too.
+if not set -q WSL_DISTRO_NAME; and not test -e /proc/sys/fs/binfmt_misc/WSLInterop; and not test -d /run/WSL
     return
+end
+
+if not set -q WSL_DISTRO_NAME; and command -q wslpath
+    # \\wsl.localhost\<distro>\ or, on older WSL, \\wsl$\<distro>\
+    set -l distro (wslpath -w / 2>/dev/null | string match -r '^\\\\\\\\wsl(?:\.localhost|\$)\\\\([^\\\\]+)')[2]
+    if test -n "$distro"
+        set -gx WSL_DISTRO_NAME $distro
+    end
+end
+
+# `login` resets PATH, so WSL login shells lack the Windows directories and
+# powershell.exe although interop works. Append them, never prepend.
+if not command -q powershell.exe
+    set -l drive /mnt/c
+    if command -q wslpath; and set -l c (wslpath -u 'C:\\' 2>/dev/null); and test -n "$c"
+        set drive (string trim --right --chars=/ -- $c)
+    end
+    for dir in $drive/Windows/System32 $drive/Windows/System32/WindowsPowerShell/v1.0 $drive/Windows
+        test -d $dir; and fish_add_path --global --append --path $dir
+    end
 end
 
 if status is-interactive

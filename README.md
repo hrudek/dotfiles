@@ -539,8 +539,10 @@ Omarchy `dotctl` also links the tools listed in `packages/mise-global-links.txt`
 mise shims, using sudo when the directory is not writable, so `sh -c`, services
 and apps find them too. It never replaces a file or symlink it did not create,
 skips tools without a shim, and removes its own links for tools dropped from the
-list. `DOTCTL_GLOBAL_BIN_DIR` overrides the link directory;
-project `.envrc` files still require an explicit `direnv allow`. NixOS retains
+list. `DOTCTL_GLOBAL_BIN_DIR` overrides the link directory. With the same rules
+it links `~/.opencode/bin/opencode` to the OpenCode shim, because the OpenCode
+desktop app on Windows only accepts a WSL distribution with that executable.
+Project `.envrc` files still require an explicit `direnv allow`. NixOS retains
 its system-level direnv/nix-direnv integration as well. The minimal native Windows toolset is in
 `windows/mise.toml`. On Linux, `dotctl` installs mise from `mise.run` into
 `~/.local/bin` and uses `mise self-update`. On Windows, Scoop installs and
