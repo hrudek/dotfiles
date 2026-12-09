@@ -1,0 +1,8 @@
+# mise tools linked into /usr/local/bin so non-interactive shells find them.
+# Each entry links the tool's mise shim; keep system-wide tools such as python
+# or node out, they would shadow the distribution's.
+opencode
+claude
+codex
+copilot
+pi
