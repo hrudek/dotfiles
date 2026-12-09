@@ -1376,6 +1376,62 @@ ensure_linux_bash_environment() {
   ok "Configured mise for future Bash sessions"
 }
 
+# Bash only activates mise in interactive shells, so non-interactive ones
+# (`sh -c`, services, desktop apps) do not find mise tools. The tools listed in
+# packages/mise-global-links.txt get a link from DOTCTL_GLOBAL_BIN_DIR
+# (default /usr/local/bin) to their mise shim. Only links that point into the
+# shim directory are dotctl's; other files are never replaced.
+mise_shims_dir() {
+  printf '%s/shims\n' "${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}"
+}
+
+ensure_mise_global_links() {
+  local bin_dir="${DOTCTL_GLOBAL_BIN_DIR:-/usr/local/bin}" shims tool link current
+  local -a wanted=() as=()
+  local -A listed=()
+  shims="$(mise_shims_dir)"
+  if [[ ! -d "$bin_dir" ]]; then
+    warn "$bin_dir does not exist; skipping global links to mise tools"
+    return 0
+  fi
+  [[ -w "$bin_dir" ]] || as=(sudo)
+  while IFS= read -r tool; do wanted+=("$tool"); listed[$tool]=1; done < <(load_list "$REPO/packages/mise-global-links.txt")
+  for tool in "${wanted[@]}"; do
+    link="$bin_dir/$tool"
+    if [[ ! -e "$shims/$tool" ]]; then
+      warn "No mise shim for $tool in $shims; not linking $link"
+      continue
+    fi
+    if [[ -L "$link" ]]; then
+      current="$(readlink "$link")"
+      if [[ "$current" == "$shims/$tool" ]]; then
+        ok "$link links to the mise shim"
+        continue
+      fi
+      if [[ "$current" != "$shims/"* ]]; then
+        warn "$link links to $current, not to mise; leaving it alone"
+        continue
+      fi
+      info "Relinking $link to $shims/$tool"
+      run "${as[@]}" ln -sfn "$shims/$tool" "$link"
+    elif [[ -e "$link" ]]; then
+      warn "$link exists and is not a dotctl link; leaving it alone"
+    else
+      info "Linking $link to $shims/$tool"
+      run "${as[@]}" ln -s "$shims/$tool" "$link"
+    fi
+  done
+  for link in "$bin_dir"/*; do
+    [[ -L "$link" ]] || continue
+    tool="${link##*/}"
+    [[ -z "${listed[$tool]:-}" ]] || continue
+    current="$(readlink "$link")"
+    [[ "$current" == "$shims/"* ]] || continue
+    info "Removing $link; $tool is no longer in packages/mise-global-links.txt"
+    run "${as[@]}" rm -f -- "$link"
+  done
+}
+
 ensure_windows_powershell_environment() {
   local shell
   local command='$miseMarker = "# Managed by dotctl: mise activation"; $zoxideMarker = "# Managed by dotctl: zoxide activation"; $profilePath = $PROFILE.CurrentUserAllHosts; $content = if (Test-Path -LiteralPath $profilePath) { Get-Content -LiteralPath $profilePath -Raw } else { "" }; if (-not $content.Contains($miseMarker)) { New-Item -ItemType Directory -Path (Split-Path -Parent $profilePath) -Force | Out-Null; $block = "`r`n$miseMarker`r`nif (Get-Command mise -ErrorAction SilentlyContinue) { (&mise activate pwsh) | Out-String | Invoke-Expression }`r`n"; Add-Content -LiteralPath $profilePath -Value $block -Encoding UTF8 }; if (-not $content.Contains($zoxideMarker)) { New-Item -ItemType Directory -Path (Split-Path -Parent $profilePath) -Force | Out-Null; $block = "`r`n$zoxideMarker`r`nif (Get-Command zoxide -ErrorAction SilentlyContinue) { (zoxide init powershell | Out-String) | Invoke-Expression }`r`n"; Add-Content -LiteralPath $profilePath -Value $block -Encoding UTF8 }; $shims = ((& mise doctor --json | Out-String | ConvertFrom-Json).dirs.shims); $userPath = [Environment]::GetEnvironmentVariable("Path", "User"); if (($userPath -split ";") -notcontains $shims) { $newPath = if ([string]::IsNullOrEmpty($userPath)) { $shims } else { $shims + ";" + $userPath }; [Environment]::SetEnvironmentVariable("Path", $newPath, "User") }'
@@ -1480,6 +1536,7 @@ tools_layer() {
     ensure_windows_herdr_wsl_prompt
   else
     ensure_linux_bash_environment
+    case "$(platform)" in ubuntu|ubuntu-wsl|debian|omarchy) ensure_mise_global_links ;; esac
     if [[ "$(platform)" == *-wsl ]]; then ensure_windows_herdr_wsl_prompt; fi
   fi
   if [[ "$(platform)" != windows ]]; then

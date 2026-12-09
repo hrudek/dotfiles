@@ -533,6 +533,13 @@ still cannot be pulled.
 
 Portable Linux development tools, including `direnv`, are declared in
 `stow/mise/.config/mise/config.toml`. Fish and Zsh load the direnv shell hook; on Linux, `dotctl` also adds a marked mise activation block to `~/.bashrc` so Bash finds the mise tools;
+because that block only runs in interactive shells, on Ubuntu, Debian and
+Omarchy `dotctl` also links the tools listed in `packages/mise-global-links.txt`
+(OpenCode, Claude Code, Codex, Copilot and Pi) from `/usr/local/bin` to their
+mise shims, using sudo when the directory is not writable, so `sh -c`, services
+and apps find them too. It never replaces a file or symlink it did not create,
+skips tools without a shim, and removes its own links for tools dropped from the
+list. `DOTCTL_GLOBAL_BIN_DIR` overrides the link directory;
 project `.envrc` files still require an explicit `direnv allow`. NixOS retains
 its system-level direnv/nix-direnv integration as well. The minimal native Windows toolset is in
 `windows/mise.toml`. On Linux, `dotctl` installs mise from `mise.run` into
