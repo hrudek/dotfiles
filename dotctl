@@ -1909,12 +1909,13 @@ sync_integrations() {
 # --- 1Password: SSH keys, signing material, Git signing ----------------------
 # Everything secret lives in the 1Password vault "Dev Keys". Desktops use the
 # 1Password app (SSH agent + CLI integration). Headless machines (servers, the
-# Raspberry Pi) use a read-only service account whose token is stored in
+# Raspberry Pi) use a service account (read-only, or read+write when created
+# with write_items) whose token is stored in
 # ~/.config/op/service-account.env, and a user ssh-agent that dotctl fills
 # with the vault's SSH keys at start (keys never touch the disk).
 OP_VAULT="Dev Keys"
 OP_SA_ENV="$HOME/.config/op/service-account.env"
-# Vaults the service account can read, for the op wrapper (stow/1password).
+# Vaults of the service account, for the op wrapper (stow/1password).
 OP_SA_VAULTS="$HOME/.config/op/service-account.vaults"
 OP_STATE_DIR="$HOME/.local/state/dotctl/1password"
 OP_SSH_PUB_DIR="$HOME/.ssh/1password"
@@ -2041,8 +2042,8 @@ store the printed token in 1Password (Private vault), then here:
 dotctl apply --only secrets   (paste the token when asked)"
 }
 
-# Headless machines authenticate with a service account (read-only on the
-# vault). The token is asked for once and stored with mode 600.
+# Headless machines authenticate with a service account (at least read
+# access to the vault). The token is asked for once and stored with mode 600.
 ensure_op_service_account() {
   local token host
   [[ -f "$OP_SA_ENV" ]] && return 0
@@ -2052,7 +2053,7 @@ ensure_op_service_account() {
     op_todo_service_account "$host"
     return 1
   fi
-  info "This machine has no 1Password app. dotctl needs a read-only service account token for the vault '$OP_VAULT'."
+  info "This machine has no 1Password app. dotctl needs a service account token with read access to the vault '$OP_VAULT'."
   printf '  Use the item "1Password service account - dotctl %s" in your Private vault, or create one on a desktop:\n' "$host"
   printf '    op service-account create "dotctl: %s" --vault "%s:read_items"\n' "$host" "$OP_VAULT"
   read -r -s -p "Service account token (empty to skip): " token; printf '\n'

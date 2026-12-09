@@ -316,12 +316,15 @@ otherwise unmanaged `~/.ssh/config` (backup: `config.dotctl-backup.<time>`).
   settings are signed by the app and cannot be written from outside, so
   dotctl opens the app and waits until you have switched them on. The CLI asks
   for approval once per run.
-- *Headless* (servers, the Raspberry Pi): a read-only service account for the
-  Dev Keys vault. On the first interactive run dotctl asks for its token and
-  stores it in `~/.config/op/service-account.env` (mode 600). The token of
-  `homebase` is in the Private vault ("1Password service account - dotctl
-  homebase"). For another machine, create one on a desktop:
-  `op service-account create "dotctl: <host>" --vault "Dev Keys:read_items"`.
+- *Headless* (servers, the Raspberry Pi): a service account for the Dev Keys
+  vault (and any other vaults you grant it), read-only or read+write depending
+  on how it was created. On the first interactive run dotctl asks for its
+  token and stores it in `~/.config/op/service-account.env` (mode 600). The
+  token of `homebase` is in the Private vault ("1Password service account -
+  dotctl homebase"). For another machine, create one on a desktop:
+  `op service-account create "dotctl: <host>" --vault "Dev Keys:read_items"`;
+  to let it write as well, grant write access per vault, for example
+  `--vault "Dev Keys:read_items" --vault "Infra:read_items,write_items"`.
   The user service `dotctl-op-ssh-agent` runs an ssh-agent at
   `$XDG_RUNTIME_DIR/op-ssh-agent.sock` and loads all SSH keys of the vault
   into memory at start (and on every dotctl run); lingering keeps it running.
@@ -330,9 +333,12 @@ otherwise unmanaged `~/.ssh/config` (backup: `config.dotctl-backup.<time>`).
   The `op` wrapper from `stow/1password` (`~/.local/bin/op`) picks the account
   per call: while you are signed in, your personal account; otherwise the
   service account whenever it suffices (`op read`/`run`/`inject` with
-  `op://Dev Keys/...` references, `item`/`document get|list` in Dev Keys; a
-  get without `--vault` tries it first). Everything else (writes, other
-  vaults, lists across vaults) asks for your password once; the session is
+  `op://Dev Keys/...` references, `item`/`document get|list` in its vaults; a
+  get without `--vault` tries it first). Writes (`item`/`document
+  create|edit|delete`) with `--vault` in its vaults try the service account
+  too and fall back to your personal account when it lacks write permission.
+  Everything else (other vaults, writes without `--vault`, lists across
+  vaults) asks for your password once; the session is
   shared by all shells and agents until 30 idle minutes pass or the machine
   reboots. On machines with the app the wrapper simply runs the real `op`.
 - *WSL*: skipped; use the Windows app (`op.exe`, its SSH agent).
