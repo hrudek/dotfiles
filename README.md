@@ -447,17 +447,18 @@ break the switch.
 The tools layer installs the T3 Code CLI (`t3`) with the official installer
 from `t3.codes` when `~/.local/bin/t3` is missing; `update` runs `t3 update`,
 which asks before restarting a running service. On Omarchy the desktop app
-provides `t3` itself and is left alone. On Debian and bare-metal Ubuntu with
-systemd, `t3 service install` also sets it up as a user service, and lingering
-is enabled so it starts at boot without a login. A systemd drop-in
+provides `t3` itself and is left alone. On Debian and Ubuntu (including WSL)
+with systemd, `t3 service install` also sets it up as a user service, and
+lingering is enabled so it starts at boot without a login. A systemd drop-in
 (`t3code.service.d/dotctl-path.conf`) puts the mise shims on the service PATH,
 so T3 Code finds the mise-managed agents. Under WSL it also appends the
-Windows directories (`System32`, `WindowsPowerShell\v1.0`, `Windows`) that
-exist, after the Linux ones, so agents find `powershell.exe`. The integrations layer adds this
-repository and every Git repository directly below `~/code` as a T3 Code
-project, since the server does
-not discover them itself; projects T3 Code already knows, including ones
-removed in the app, are never re-added. Remote access is chosen once
+Windows directories that exist (`Windows/System32`,
+`Windows/System32/WindowsPowerShell/v1.0`, `Windows` on the C: drive) after
+the Linux ones, so agents find `powershell.exe`. The integrations layer adds
+this repository and every Git repository directly below `~/code` as a T3 Code
+project, since the server does not discover them itself; projects T3 Code
+already knows, including ones removed in the app, are never re-added. Remote
+access is chosen once
 by hand with `t3 up`, because it signs in interactively.
 
 `dotctl apply --only integrations` publishes the T3 Code themes in
