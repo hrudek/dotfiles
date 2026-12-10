@@ -62,6 +62,8 @@ Trust artifacts (commits, PR state, check runs, verdicts), never a self-report. 
 
 Claude only. Call `orchestrator_capabilities` once per chat and use the IDs it lists; never invent one.
 
+Every model runs in its own harness: Claude models in `claudeAgent`, GPT models in `codex`, DeepSeek (no harness of its own) in `opencode`. Never route a model through another provider's harness (no `pi`, no `opencode` for Claude or GPT).
+
 | Role | `target` |
 |---|---|
 | Owner (tier 3–4), design | `claudeAgent`, strongest Opus listed, `{effort:"medium"}` |

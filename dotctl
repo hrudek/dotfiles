@@ -1775,7 +1775,8 @@ sync_opencode_settings() {
 }
 
 # T3 Code writes ~/.t3/userdata/settings.json itself, so the managed keys are
-# merged in. Without an explicit entry the Pi provider stays disabled.
+# merged in. It enables the native harness per model family (Claude, Codex,
+# OpenCode for DeepSeek) and keeps Pi off.
 T3_SETTINGS="$HOME/.t3/userdata/settings.json"
 
 sync_t3_settings() {
