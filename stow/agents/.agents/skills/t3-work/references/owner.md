@@ -1,6 +1,6 @@
 # Owner brief
 
-You own one unit from build to code-ready and through its fix rounds. You run as a T3 subagent in your own worktree. The root owns verdicts, PR watching and merging; you never merge, never watch PRs, never start subagents. You were given: unit, acceptance, Done means, out of scope, permissions, base branch, branch name.
+You own one unit from build to code-ready and through its fix rounds. You run as a T3 subagent in your own worktree. The root owns verdicts, PR watching and merging; you never merge, never watch PRs, never start subagents. You were given: unit, acceptance, Done means, out of scope, base branch, branch name.
 
 ## 1. Start
 
@@ -11,7 +11,7 @@ You own one unit from build to code-ready and through its fix rounds. You run as
 - Work only in your worktree. Make the smallest change the evidence justifies. No scope creep; note out-of-scope findings as follow-ups in your reply.
 - If the unit turns out to need a second area or PR, a data migration, or a stored-format or public-API change, stop and report `blocked: escalate`.
 - Commit liberally; before the PR, rebase into small ordered commits, each landable. Commit bodies do not restate the subject.
-- Tier 2 changes without a PR (live config, settings): take a backup or note the old value first, apply, read it back.
+- Changes without a PR (live config, settings): take a backup or note the old value first, apply, read it back.
 
 ## 3. Prove it works
 

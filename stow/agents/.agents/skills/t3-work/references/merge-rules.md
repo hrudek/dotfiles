@@ -4,14 +4,14 @@ The root merges; owners never do. A verdict covers one patch; green CI covers on
 
 ## Where a unit's branch starts
 
-| Merge permitted | Unit depends on | Branch from | PR base |
+| Merging | Unit depends on | Branch from | PR base |
 |---|---|---|---|
 | yes | nothing | current base | base |
 | yes | unit k | current base, after k merged | base |
 | no | nothing | base | base |
 | no | unit k | unit k's branch tip (stacked) | unit k's branch |
 
-With merge permission never stack. Without it, stack only when a unit builds on another PR. A new head on a lower PR restacks those above it (their owners do it).
+When merging, never stack. When not merging, stack only when a unit builds on another PR. A new head on a lower PR restacks those above it (their owners do it).
 
 ## When a new verdict is needed
 
@@ -20,7 +20,7 @@ With merge permission never stack. Without it, stack only when a unit builds on 
 - Wording-only change (comments, PR text): none.
 - **Patch-id rule:** compare `git patch-id --stable` of the verified SHA's diff against its base with the current head's. Same patch-id: the verdict stands; checks still have to pass on the new head.
 
-## Merge (only with permission)
+## Merge (default; skip only when the operator said not to merge)
 
 1. Authorized only by `PASS`/`PASS+NOTES` for the exact head, all automatically started checks green (a repo without CI has none), and resolved review threads. Check with `pull_request_read` (checks, threads).
 2. Right before merging, `git fetch` the base. A conflict, or a base change to a file the patch touches or calls: the owner rebases, then re-verify per the patch-id rule. Otherwise merge without rebasing.
