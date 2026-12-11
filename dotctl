@@ -1634,7 +1634,7 @@ DISK_CLEANUP_REPO_ROOTS=("$HOME/code" "$HOME/dotfiles" "$HOME/iac" "$HOME/rakazo
 # Caches under ~/.cache that systemd-tmpfiles leaves alone: their tools prune
 # them themselves, need them complete, or keep configs and work files there
 # (iac-managed holds a mise.toml that mise tracks).
-DISK_CLEANUP_CACHE_KEEP=(mise uv pnpm ms-playwright node/corepack node-gyp prisma t3code pi opencode
+DISK_CLEANUP_CACHE_KEEP=(mise uv pnpm ms-playwright corepack node/corepack node-gyp prisma t3code pi opencode
   claude-cli-nodejs aube iac-managed iac-cleanup tristan-collect)
 DISK_CLEANUP_FAILURES=0
 
@@ -1680,19 +1680,18 @@ ensure_disk_cleanup_timer() {
 # Own files in /tmp neither written nor read for 7 days, then empty folders
 # (those emptied now go on a later run). Other users' folders are skipped, not
 # entered: -delete would imply -depth, which disables -prune, hence xargs.
-# Unreadable folders are skipped instead of failing the step.
 disk_cleanup_tmp() {
-  local user
+  local user status=0
   user="$(id -un)"
   { find /tmp -xdev -mindepth 1 \( ! -user "$user" -prune \) -o \( -type f -mtime +7 -atime +7 -print0 \) 2>/dev/null || true; } |
-    xargs -0r rm -f --
+    xargs -0r rm -f -- || status=$?
   { find /tmp -xdev -mindepth 1 \( ! -user "$user" -prune \) -o \( -type d -empty -mtime +7 -print0 \) 2>/dev/null || true; } |
-    xargs -0r rmdir --ignore-fail-on-non-empty --
+    xargs -0r rmdir --ignore-fail-on-non-empty -- || status=$?
+  return "$status"
 }
 
 disk_cleanup_has() { command -v "$1" >/dev/null 2>&1; }
 
-# With --dry-run, run() only prints the deleting commands.
 disk_cleanup_step() {
   local label="$1"; shift
   printf '\n== %s\n' "$label"
