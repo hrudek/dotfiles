@@ -1593,6 +1593,7 @@ tools_layer() {
   fi
   if [[ "$(platform)" != windows ]]; then
     ensure_mise_tool_update_service
+    ensure_disk_cleanup_timer
     ensure_t3 "${1:-apply}"
   fi
 }
@@ -1619,6 +1620,122 @@ ensure_mise_tool_update_service() {
     info "Installing the mise tool update service"
     run mise bootstrap services apply --cd "$(mise_workdir)" --yes
   fi
+}
+
+# Weekly disk cleanup: a systemd user timer runs `dotctl disk-cleanup`, which
+# only deletes what tools can download or rebuild, and reports (never deletes)
+# old worktrees, scratch folders and projects. systemd-tmpfiles ages out
+# ~/.cache, except caches that break when single files disappear.
+DISK_CLEANUP_UNIT=dotctl-disk-cleanup
+DISK_CLEANUP_TMPFILES="$HOME/.config/user-tmpfiles.d/dotctl-cache.conf"
+# Repositories whose stale worktree records `git worktree prune` removes:
+# each listed directory and every directory directly under it.
+DISK_CLEANUP_REPO_ROOTS=("$HOME/code" "$HOME/dotfiles" "$HOME/iac" "$HOME/rakazo")
+# Caches under ~/.cache that systemd-tmpfiles leaves alone: their tools prune
+# them themselves, need them complete, or keep configs there (iac-managed/mise.toml).
+DISK_CLEANUP_CACHE_KEEP=(mise uv pnpm ms-playwright corepack node-gyp prisma t3code pi opencode claude-cli-nodejs iac-managed)
+
+disk_cleanup_wanted() {
+  case "$(platform)" in debian|ubuntu|ubuntu-wsl|omarchy) mise_tool_update_service_wanted ;; *) return 1 ;; esac
+}
+
+ensure_disk_cleanup_timer() {
+  local dir="$HOME/.config/systemd/user" service timer tmpfiles reload=false name
+  local path='%h/.local/share/mise/shims:%h/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
+  disk_cleanup_wanted || return 0
+  service="$(printf '%s\n' '# Managed by dotctl: weekly disk cleanup (dotctl disk-cleanup).' \
+    '[Unit]' 'Description=Weekly disk cleanup (dotctl)' '' \
+    '[Service]' 'Type=oneshot' "Environment=PATH=$path" \
+    'ExecStart=%h/.local/bin/dotctl --no-color disk-cleanup' \
+    'Nice=19' 'IOSchedulingClass=idle' 'CPUSchedulingPolicy=batch')"
+  timer="$(printf '%s\n' '# Managed by dotctl: runs dotctl-disk-cleanup.service once a week.' \
+    '[Unit]' 'Description=Weekly disk cleanup (dotctl)' '' \
+    '[Timer]' 'OnCalendar=weekly' 'Persistent=true' 'RandomizedDelaySec=1h' '' \
+    '[Install]' 'WantedBy=timers.target')"
+  tmpfiles='# Managed by dotctl: delete files in ~/.cache unused for 30 days.'$'\n''e %C - - - 30d'
+  for name in "${DISK_CLEANUP_CACHE_KEEP[@]}"; do tmpfiles+=$'\n'"x %C/$name"; done
+  if $DRY_RUN; then info "Would install and enable the weekly disk cleanup timer and ~/.cache aging"; return; fi
+  mkdir -p "$dir" "${DISK_CLEANUP_TMPFILES%/*}"
+  if [[ ! -f "$dir/$DISK_CLEANUP_UNIT.service" || "$(<"$dir/$DISK_CLEANUP_UNIT.service")" != "$service" ]]; then
+    printf '%s\n' "$service" > "$dir/$DISK_CLEANUP_UNIT.service"; reload=true
+  fi
+  if [[ ! -f "$dir/$DISK_CLEANUP_UNIT.timer" || "$(<"$dir/$DISK_CLEANUP_UNIT.timer")" != "$timer" ]]; then
+    printf '%s\n' "$timer" > "$dir/$DISK_CLEANUP_UNIT.timer"; reload=true
+  fi
+  if [[ ! -f "$DISK_CLEANUP_TMPFILES" || "$(<"$DISK_CLEANUP_TMPFILES")" != "$tmpfiles" ]]; then
+    printf '%s\n' "$tmpfiles" > "$DISK_CLEANUP_TMPFILES"
+  fi
+  if $reload; then systemctl --user daemon-reload; fi
+  # Timers of the user manager only fire without a session when lingering.
+  if ! grep -q 'Linger=yes' <<<"$(loginctl show-user "$(id -un)" -p Linger 2>/dev/null)"; then
+    run sudo loginctl enable-linger "$(id -un)"
+  fi
+  systemctl --user enable --quiet --now "$DISK_CLEANUP_UNIT.timer" systemd-tmpfiles-clean.timer
+  ok "Weekly disk cleanup timer and ~/.cache aging are enabled"
+}
+
+# Deletes own files and empty folders in /tmp untouched for 7 days. Folders of
+# other users are skipped, not entered (-delete would imply -depth, which
+# disables -prune, hence xargs). Folders emptied now go on a later run.
+disk_cleanup_tmp() {
+  local user
+  user="$(id -un)"
+  find /tmp -xdev -mindepth 1 \( ! -user "$user" -prune \) -o \( -type f -mtime +7 -print0 \) | xargs -0r rm -f -- &&
+    find /tmp -xdev -mindepth 1 \( ! -user "$user" -prune \) -o \( -type d -empty -mtime +7 -print0 \) | xargs -0r rmdir --ignore-fail-on-non-empty --
+}
+
+# Run by dotctl-disk-cleanup.service. Every step runs even if an earlier one
+# failed; the exit status is non-zero if any step failed.
+cmd_disk_cleanup() {
+  local failures=0 root repo dir depth
+  disk_cleanup_has() { command -v "$1" >/dev/null 2>&1; }
+  disk_cleanup_step() {
+    local label="$1"; shift
+    printf '\n== %s\n' "$label"
+    if ! "$@"; then warn "step failed: $label"; failures=$((failures + 1)); fi
+  }
+  printf '== disk usage before\n'; df -h /
+
+  if disk_cleanup_has docker && docker info >/dev/null 2>&1; then
+    disk_cleanup_step "docker images unused for 7 days (label keep is kept)" \
+      docker image prune -a -f --filter until=168h --filter 'label!=keep'
+    if docker buildx version >/dev/null 2>&1; then
+      disk_cleanup_step "docker build cache older than 3 days" docker buildx prune -f --filter until=72h
+    else
+      disk_cleanup_step "docker build cache older than 3 days" docker builder prune -f --filter until=72h
+    fi
+  fi
+  if disk_cleanup_has mise; then disk_cleanup_step "mise cache" mise cache prune; fi
+  if disk_cleanup_has uv; then disk_cleanup_step "uv cache" uv cache prune; fi
+  if disk_cleanup_has pnpm; then disk_cleanup_step "pnpm store" pnpm store prune; fi
+  if disk_cleanup_has npm; then disk_cleanup_step "npm cache" npm cache verify; fi
+  for root in "${DISK_CLEANUP_REPO_ROOTS[@]}"; do
+    [[ -d "$root" ]] || continue
+    for repo in "$root" "$root"/*/; do
+      repo="${repo%/}"
+      git -C "$repo" rev-parse --is-inside-work-tree >/dev/null 2>&1 || continue
+      [[ "$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)" == "$repo" ]] || continue
+      disk_cleanup_step "git worktree records in $repo" git -C "$repo" worktree prune -v --expire 1.week.ago
+    done
+  done
+  disk_cleanup_step "own files in /tmp older than 7 days" disk_cleanup_tmp
+
+  printf '\n== report only, nothing below was deleted\n'
+  if disk_cleanup_has mise; then printf '\n-- mise tool versions no tracked config uses (mise prune --dry-run)\n'; mise prune --dry-run 2>&1 || true; fi
+  # T3 keeps worktrees as ~/.t3/worktrees/<repo>/<name>, scratch folders flat.
+  for dir in "$HOME/.t3/worktrees:2" "$HOME/.t3/scratch:1"; do
+    depth="${dir##*:}"; dir="${dir%:*}"
+    [[ -d "$dir" ]] || continue
+    printf '\n-- %s: folders unchanged for 30 days\n' "$dir"
+    find "$dir" -mindepth "$depth" -maxdepth "$depth" -type d -mtime +30 -exec du -sh {} + 2>/dev/null | sort -rh | head -n 20 || true
+  done
+  if [[ -d "$HOME/code" ]]; then
+    printf '\n-- %s: 10 largest projects unchanged for 30 days\n' "$HOME/code"
+    find "$HOME/code" -mindepth 1 -maxdepth 1 -type d -mtime +30 -exec du -sh {} + 2>/dev/null | sort -rh | head -n 10 || true
+  fi
+
+  printf '\n== disk usage after\n'; df -h /
+  ((failures == 0)) || die "$failures cleanup step(s) failed"
 }
 
 # T3 Code. The desktop app (Omarchy) writes its own t3 launcher, which is left
@@ -2789,6 +2906,8 @@ case "$command_name" in
   doctor) cmd_doctor "$@" ;;
   stow) (($# == 0)) || die "stow takes no arguments"; dotfiles_layer ;;
   link) cmd_link "$@" ;;
+  # Internal: run by the dotctl-disk-cleanup user service.
+  disk-cleanup) cmd_disk_cleanup ;;
   # Internal: run by the dotctl-op-ssh-agent user service.
   op-ssh-agent-load) cmd_op_ssh_agent_load ;;
   help) usage ;;
