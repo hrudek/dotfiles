@@ -585,3 +585,34 @@ and test all extensions, run:
 ```bash
 mise run --cd ~/dotfiles pi:extensions:check
 ```
+
+## Disk cleanup
+
+On Ubuntu, Ubuntu-WSL, Debian and Omarchy (with a systemd user manager),
+`dotctl` installs the `dotctl-disk-cleanup.timer` user timer. Once a week, after
+missed runs too, it runs `dotctl disk-cleanup` at low CPU and I/O priority. It
+deletes only what tools download or rebuild on demand:
+
+- Docker images no container uses that were created more than 7 days ago, and
+  build cache older than 3 days. Volumes are never touched. To keep an image,
+  give it the label `keep` (`LABEL keep=true` or `docker build --label keep=true`).
+- the caches of mise, uv, pnpm and npm, through each tool's own prune command
+- stale `git worktree` records (folders already gone for a week) of the
+  repositories in `~/code`, `~/dotfiles`, `~/iac` and `~/rakazo`
+- your own files in `/tmp` neither written nor read for 7 days, and empty folders
+
+It only reports, and never deletes, mise tool versions no config uses (`mise
+prune --dry-run`), T3 worktrees and scratch folders unchanged for 30 days, and
+the largest projects in `~/code` unchanged for 30 days. Remove those by hand.
+
+`systemd-tmpfiles` (`systemd-tmpfiles-clean.timer`, daily) also deletes files in
+`~/.cache` unused for 30 days, except the caches listed in
+`~/.config/user-tmpfiles.d/dotctl-cache.conf`, which their tools manage
+themselves. Lingering is enabled so both timers run without a login.
+
+```bash
+dotctl --dry-run disk-cleanup                        # show what it would delete
+systemctl --user start dotctl-disk-cleanup.service   # run it now
+journalctl --user -u dotctl-disk-cleanup -n 200      # what the last run did
+systemctl --user list-timers dotctl-disk-cleanup.timer
+```
