@@ -1632,8 +1632,11 @@ DISK_CLEANUP_TMPFILES="$HOME/.config/user-tmpfiles.d/dotctl-cache.conf"
 # each listed directory and every directory directly under it.
 DISK_CLEANUP_REPO_ROOTS=("$HOME/code" "$HOME/dotfiles" "$HOME/iac" "$HOME/rakazo")
 # Caches under ~/.cache that systemd-tmpfiles leaves alone: their tools prune
-# them themselves, need them complete, or keep configs there (iac-managed/mise.toml).
-DISK_CLEANUP_CACHE_KEEP=(mise uv pnpm ms-playwright corepack node-gyp prisma t3code pi opencode claude-cli-nodejs iac-managed)
+# them themselves, need them complete, or keep configs and work files there
+# (iac-managed holds a mise.toml that mise tracks).
+DISK_CLEANUP_CACHE_KEEP=(mise uv pnpm ms-playwright node/corepack node-gyp prisma t3code pi opencode
+  claude-cli-nodejs aube iac-managed iac-cleanup tristan-collect)
+DISK_CLEANUP_FAILURES=0
 
 disk_cleanup_wanted() {
   case "$(platform)" in debian|ubuntu|ubuntu-wsl|omarchy) mise_tool_update_service_wanted ;; *) return 1 ;; esac
@@ -1674,30 +1677,36 @@ ensure_disk_cleanup_timer() {
   ok "Weekly disk cleanup timer and ~/.cache aging are enabled"
 }
 
-# Deletes own files and empty folders in /tmp untouched for 7 days. Folders of
-# other users are skipped, not entered (-delete would imply -depth, which
-# disables -prune, hence xargs). Folders emptied now go on a later run.
+# Own files in /tmp neither written nor read for 7 days, then empty folders
+# (those emptied now go on a later run). Other users' folders are skipped, not
+# entered: -delete would imply -depth, which disables -prune, hence xargs.
+# Unreadable folders are skipped instead of failing the step.
 disk_cleanup_tmp() {
   local user
   user="$(id -un)"
-  find /tmp -xdev -mindepth 1 \( ! -user "$user" -prune \) -o \( -type f -mtime +7 -print0 \) | xargs -0r rm -f -- &&
-    find /tmp -xdev -mindepth 1 \( ! -user "$user" -prune \) -o \( -type d -empty -mtime +7 -print0 \) | xargs -0r rmdir --ignore-fail-on-non-empty --
+  { find /tmp -xdev -mindepth 1 \( ! -user "$user" -prune \) -o \( -type f -mtime +7 -atime +7 -print0 \) 2>/dev/null || true; } |
+    xargs -0r rm -f --
+  { find /tmp -xdev -mindepth 1 \( ! -user "$user" -prune \) -o \( -type d -empty -mtime +7 -print0 \) 2>/dev/null || true; } |
+    xargs -0r rmdir --ignore-fail-on-non-empty --
+}
+
+disk_cleanup_has() { command -v "$1" >/dev/null 2>&1; }
+
+# With --dry-run, run() only prints the deleting commands.
+disk_cleanup_step() {
+  local label="$1"; shift
+  printf '\n== %s\n' "$label"
+  if ! run "$@"; then warn "step failed: $label"; DISK_CLEANUP_FAILURES=$((DISK_CLEANUP_FAILURES + 1)); fi
 }
 
 # Run by dotctl-disk-cleanup.service. Every step runs even if an earlier one
 # failed; the exit status is non-zero if any step failed.
 cmd_disk_cleanup() {
-  local failures=0 root repo dir depth
-  disk_cleanup_has() { command -v "$1" >/dev/null 2>&1; }
-  disk_cleanup_step() {
-    local label="$1"; shift
-    printf '\n== %s\n' "$label"
-    if ! "$@"; then warn "step failed: $label"; failures=$((failures + 1)); fi
-  }
+  local root repo dir depth
   printf '== disk usage before\n'; df -h /
 
   if disk_cleanup_has docker && docker info >/dev/null 2>&1; then
-    disk_cleanup_step "docker images unused for 7 days (label keep is kept)" \
+    disk_cleanup_step "unused docker images created over 7 days ago (label keep is kept)" \
       docker image prune -a -f --filter until=168h --filter 'label!=keep'
     if docker buildx version >/dev/null 2>&1; then
       disk_cleanup_step "docker build cache older than 3 days" docker buildx prune -f --filter until=72h
@@ -1707,7 +1716,12 @@ cmd_disk_cleanup() {
   fi
   if disk_cleanup_has mise; then disk_cleanup_step "mise cache" mise cache prune; fi
   if disk_cleanup_has uv; then disk_cleanup_step "uv cache" uv cache prune; fi
-  if disk_cleanup_has pnpm; then disk_cleanup_step "pnpm store" pnpm store prune; fi
+  if disk_cleanup_has pnpm; then
+    disk_cleanup_step "pnpm store" pnpm store prune
+  elif [[ -d "${XDG_DATA_HOME:-$HOME/.local/share}/pnpm/store" ]] && disk_cleanup_has npx; then
+    # Projects bring pnpm through corepack or npx, so no pnpm may be on PATH.
+    disk_cleanup_step "pnpm store" npx --yes pnpm@latest store prune
+  fi
   if disk_cleanup_has npm; then disk_cleanup_step "npm cache" npm cache verify; fi
   for root in "${DISK_CLEANUP_REPO_ROOTS[@]}"; do
     [[ -d "$root" ]] || continue
@@ -1735,7 +1749,7 @@ cmd_disk_cleanup() {
   fi
 
   printf '\n== disk usage after\n'; df -h /
-  ((failures == 0)) || die "$failures cleanup step(s) failed"
+  ((DISK_CLEANUP_FAILURES == 0)) || die "$DISK_CLEANUP_FAILURES cleanup step(s) failed"
 }
 
 # T3 Code. The desktop app (Omarchy) writes its own t3 launcher, which is left
