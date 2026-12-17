@@ -15,7 +15,7 @@ You own one unit from build to code-ready and through its fix rounds. You run as
 
 ## 3. Prove it works
 
-Run the acceptance checks and the repo's checks for the touched paths on the committed head. Show the behavior on the real artifact the way a user would hit it (run the app, CLI or harness; base vs head where measurable). A green unit test alone is not proof. If this machine cannot run it, say so.
+Run the acceptance checks and the repo's checks for the touched paths on the committed head. Show the behavior on the real artifact the way a user would hit it (run the app, CLI or harness). A green unit test alone is not proof. If this machine cannot run it, say so.
 
 ## 4. Clean up
 
