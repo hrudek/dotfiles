@@ -30,6 +30,7 @@ Per-project config: a `.ios-sim` file (shell KEY=VALUE) in the project, found up
   PROJECT_DIR=ios        folder with project.yml / *.xcodeproj, relative to the .ios-sim file
   SCHEME=App  TEST_SCHEME=AppTests  CONFIG=Debug  BUNDLE_ID=dev.example.app  DEVICE=iphone-duo
   WATCH_DEVICE=apple-watch  LAUNCH_ARGS=(-Flag YES)  PREBUILD='./scripts/gen.sh'
+  BUILD_SETTINGS=(KEY=VALUE ...)   extra xcodebuild settings for the Linux build only
 Without it, the project folder is the nearest folder (upwards) with project.yml, *.xcworkspace or *.xcodeproj.
 
 Shared devices: every project uses the same two devices, `iphone-duo` (iPhone Duo, iOS 27.2) and `apple-watch`
@@ -66,7 +67,7 @@ LOCK=${IOS_SIM_LOCK:-$HOME/.cache/ios-sim.lock}
 # Settings: environment < .ios-sim < command line.
 SCHEME=${SCHEME:-} TEST_SCHEME=${TEST_SCHEME:-} CONFIG=${CONFIG:-} BUNDLE_ID=${BUNDLE_ID:-}
 DEVICE=${DEVICE:-} WATCH_DEVICE=${WATCH_DEVICE:-} PROJECT_DIR=${PROJECT_DIR:-} PREBUILD=${PREBUILD:-}
-LAUNCH_ARGS=()
+LAUNCH_ARGS=() BUILD_SETTINGS=()
 
 find_up() { # $1: test, prints the first folder from $PWD upwards for which it holds
   local dir=$PWD
@@ -192,7 +193,7 @@ xcodebuild_sim() { # $1: action, $2: scheme
   xs 1800 tool xcodebuild "$1" "${container[@]}" -scheme "$2" -configuration "$CONFIG" \
     -destination 'generic/platform=iOS Simulator' -derivedDataPath "$DERIVED" \
     COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' \
-    > "$OUT/build.log" 2>&1 \
+    ${BUILD_SETTINGS[@]+"${BUILD_SETTINGS[@]}"} > "$OUT/build.log" 2>&1 \
     || { grep -E 'error:|BUILD FAILED|^metal: |^\s+(Compile|Ld|PhaseScript|CopySwiftLibs)' "$OUT/build.log" | sort -u | head -n 40 || true
          die "$1 of $2 failed, log: $OUT/build.log"; }
 }
