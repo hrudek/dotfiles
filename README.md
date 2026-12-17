@@ -589,11 +589,12 @@ mise run --cd ~/dotfiles pi:extensions:check
 ## Disk cleanup
 
 On Ubuntu, Ubuntu-WSL, Debian and Omarchy (with a systemd user manager),
-`dotctl` installs the `dotctl-disk-cleanup.timer` user timer. Once a week, after
+`dotctl` installs the `dotctl-disk-cleanup.timer` user timer. Once a day, after
 missed runs too, it runs `dotctl disk-cleanup` at low CPU and I/O priority. It
 deletes only what tools download or rebuild on demand:
 
-- Docker images no container uses that were created more than 7 days ago, and
+- Docker images no container uses that were created more than 2 days ago (so a
+  daily rebuilt image keeps its previous version for two days as a rollback), and
   build cache older than 3 days. Volumes are never touched. To keep an image,
   give it the label `keep` (`LABEL keep=true` or `docker build --label keep=true`).
 - the caches of mise, uv, pnpm and npm, through each tool's own prune command

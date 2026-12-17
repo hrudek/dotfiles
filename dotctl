@@ -1622,7 +1622,7 @@ ensure_mise_tool_update_service() {
   fi
 }
 
-# Weekly disk cleanup: a systemd user timer runs `dotctl disk-cleanup`, which
+# Daily disk cleanup: a systemd user timer runs `dotctl disk-cleanup`, which
 # only deletes what tools can download or rebuild, and reports (never deletes)
 # old worktrees, scratch folders and projects. systemd-tmpfiles ages out
 # ~/.cache, except caches that break when single files disappear.
@@ -1646,18 +1646,18 @@ ensure_disk_cleanup_timer() {
   local dir="$HOME/.config/systemd/user" service timer tmpfiles reload=false name
   local path='%h/.local/share/mise/shims:%h/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
   disk_cleanup_wanted || return 0
-  service="$(printf '%s\n' '# Managed by dotctl: weekly disk cleanup (dotctl disk-cleanup).' \
-    '[Unit]' 'Description=Weekly disk cleanup (dotctl)' '' \
+  service="$(printf '%s\n' '# Managed by dotctl: daily disk cleanup (dotctl disk-cleanup).' \
+    '[Unit]' 'Description=Daily disk cleanup (dotctl)' '' \
     '[Service]' 'Type=oneshot' "Environment=PATH=$path" \
     'ExecStart=%h/.local/bin/dotctl --no-color disk-cleanup' \
     'Nice=19' 'IOSchedulingClass=idle' 'CPUSchedulingPolicy=batch')"
-  timer="$(printf '%s\n' '# Managed by dotctl: runs dotctl-disk-cleanup.service once a week.' \
-    '[Unit]' 'Description=Weekly disk cleanup (dotctl)' '' \
-    '[Timer]' 'OnCalendar=weekly' 'Persistent=true' 'RandomizedDelaySec=1h' '' \
+  timer="$(printf '%s\n' '# Managed by dotctl: runs dotctl-disk-cleanup.service once a day.' \
+    '[Unit]' 'Description=Daily disk cleanup (dotctl)' '' \
+    '[Timer]' 'OnCalendar=daily' 'Persistent=true' 'RandomizedDelaySec=1h' '' \
     '[Install]' 'WantedBy=timers.target')"
   tmpfiles='# Managed by dotctl: delete files in ~/.cache unused for 30 days.'$'\n''e %C - - - 30d'
   for name in "${DISK_CLEANUP_CACHE_KEEP[@]}"; do tmpfiles+=$'\n'"x %C/$name"; done
-  if $DRY_RUN; then info "Would install and enable the weekly disk cleanup timer and ~/.cache aging"; return; fi
+  if $DRY_RUN; then info "Would install and enable the daily disk cleanup timer and ~/.cache aging"; return; fi
   mkdir -p "$dir" "${DISK_CLEANUP_TMPFILES%/*}"
   if [[ ! -f "$dir/$DISK_CLEANUP_UNIT.service" || "$(<"$dir/$DISK_CLEANUP_UNIT.service")" != "$service" ]]; then
     printf '%s\n' "$service" > "$dir/$DISK_CLEANUP_UNIT.service"; reload=true
@@ -1674,7 +1674,7 @@ ensure_disk_cleanup_timer() {
     run sudo loginctl enable-linger "$(id -un)"
   fi
   systemctl --user enable --quiet --now "$DISK_CLEANUP_UNIT.timer" systemd-tmpfiles-clean.timer
-  ok "Weekly disk cleanup timer and ~/.cache aging are enabled"
+  ok "Daily disk cleanup timer and ~/.cache aging are enabled"
 }
 
 # Own files in /tmp neither written nor read for 7 days, then empty folders
@@ -1705,8 +1705,9 @@ cmd_disk_cleanup() {
   printf '== disk usage before\n'; df -h /
 
   if disk_cleanup_has docker && docker info >/dev/null 2>&1; then
-    disk_cleanup_step "unused docker images created over 7 days ago (label keep is kept)" \
-      docker image prune -a -f --filter until=168h --filter 'label!=keep'
+    # Two days: a daily rebuilt image (such as Rakazo's) keeps its previous version as a rollback for two days.
+    disk_cleanup_step "unused docker images created over 2 days ago (label keep is kept)" \
+      docker image prune -a -f --filter until=48h --filter 'label!=keep'
     if docker buildx version >/dev/null 2>&1; then
       disk_cleanup_step "docker build cache older than 3 days" docker buildx prune -f --filter until=72h
     else
