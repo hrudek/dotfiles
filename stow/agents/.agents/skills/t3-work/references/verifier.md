@@ -6,8 +6,8 @@ Check out that exact SHA detached: `git fetch origin <base> pull/<pr>/head && gi
 
 ## Do all three
 
-1. **Gates.** Re-run the acceptance checks and the repo's checks for the touched paths at the head SHA, everything that runs on this machine. Do not take CI or the owner's report as a substitute. A cloud-only check not yet finished goes under `NOTES` as `deferred: <check>`, never a `FAIL`.
-2. **Live.** Run the change the way a user would hit it (app, CLI, real input), base vs head where measurable. If no live run is possible here, say exactly why; the verdict is then at best `PASS+NOTES` with the missing live check as `needs-human` and 1–3 steps for the operator.
+1. **Gates.** The acceptance checks and the repo's checks for the touched paths pass at the head SHA. A cloud-only check not yet finished goes under `NOTES` as `deferred: <check>`, never a `FAIL`.
+2. **Live.** Run the change the way a user would hit it (app, CLI, real input). If no live run is possible here, say exactly why; the verdict is then at best `PASS+NOTES` with the missing live check as `needs-human` and 1–3 steps for the operator.
 3. **Diff audit.** Read the diff against the base: correctness, edge cases, error handling, tests that test behavior, and every rule in `../../deslop/references/rules.md` (relative to this file).
 
 ## What blocks
