@@ -48,6 +48,7 @@ Known x86sim limits
     `x86sim pair apple-watch iphone-duo` (already done for the shared devices).
   - The first launch after an install can crash in the translator while x86sim still pre-translates the app;
     `run` retries the launch.
+  - SVG assets need rsvg-convert on the host (librsvg2-bin); Metal shaders need `x86sim dev setup metal` once.
   - Signing, archives and TestFlight still need macOS (CI).
 EOF
 }
@@ -148,8 +149,10 @@ project_setup() {
   fi
   [[ -d "$PROJECT_DIR" ]] || die "PROJECT_DIR $PROJECT_DIR does not exist"
   cd "$PROJECT_DIR"
-  local key
-  key="$(basename "$PROJECT_DIR")-$(sha256sum <<< "$PROJECT_DIR" | cut -c1-10)"
+  local key top
+  # Named after the repository (worktrees and subfolders such as ios/ get their own hash).
+  top=$(git rev-parse --show-toplevel 2>/dev/null || echo "$PROJECT_DIR")
+  key="$(basename "$top")-$(sha256sum <<< "$PROJECT_DIR" | cut -c1-10)"
   OUT=${OUT:-$HOME/.cache/ios-sim/$key}
   DERIVED=${DERIVED:-$OUT/DerivedData}
   mkdir -p "$OUT"
@@ -190,7 +193,7 @@ xcodebuild_sim() { # $1: action, $2: scheme
     -destination 'generic/platform=iOS Simulator' -derivedDataPath "$DERIVED" \
     COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' \
     > "$OUT/build.log" 2>&1 \
-    || { grep -E 'error:|BUILD FAILED|TEST BUILD FAILED' "$OUT/build.log" | head -n 40 || true
+    || { grep -E 'error:|BUILD FAILED|^metal: |^\s+(Compile|Ld|PhaseScript|CopySwiftLibs)' "$OUT/build.log" | sort -u | head -n 40 || true
          die "$1 of $2 failed, log: $OUT/build.log"; }
 }
 
@@ -262,9 +265,12 @@ run_tests() {
 
 doctor() {
   local ok=true tool
-  for tool in "$SIMBOX" "$X86SIM" "$XCODEGEN" "$(command -v jq || echo jq)" "$(command -v flock || echo flock)"; do
+  for tool in "$SIMBOX" "$X86SIM" "$XCODEGEN" "$(command -v jq || echo jq)" "$(command -v flock || echo flock)" \
+    "$(command -v rsvg-convert || echo rsvg-convert)"; do
     if [[ -x "$tool" ]]; then echo "ok   $tool"; else echo "MISS $tool"; ok=false; fi
   done
+  command -v rsvg-convert >/dev/null || echo '     rsvg-convert: apt install librsvg2-bin (SVG assets in asset catalogs)'
+  echo 'note Metal shaders need the Metal toolchain once: x86sim dev setup metal'
   [[ -x "$X86SIM" ]] || { echo 'x86sim is missing: simbox engine install --backend x86sim'; exit 1; }
   local d
   for d in "$DEVICE" "$WATCH_DEVICE"; do
