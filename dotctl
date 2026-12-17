@@ -1705,9 +1705,9 @@ cmd_disk_cleanup() {
   printf '== disk usage before\n'; df -h /
 
   if disk_cleanup_has docker && docker info >/dev/null 2>&1; then
-    # Two days: a daily rebuilt image (such as Rakazo's) keeps its previous version as a rollback for two days.
-    disk_cleanup_step "unused docker images created over 2 days ago (label keep is kept)" \
-      docker image prune -a -f --filter until=48h --filter 'label!=keep'
+    # One day: a daily rebuilt image (such as Rakazo's) keeps its previous version as a rollback for a day.
+    disk_cleanup_step "unused docker images created over 24 hours ago (label keep is kept)" \
+      docker image prune -a -f --filter until=24h --filter 'label!=keep'
     if docker buildx version >/dev/null 2>&1; then
       disk_cleanup_step "docker build cache older than 3 days" docker buildx prune -f --filter until=72h
     else
