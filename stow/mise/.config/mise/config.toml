@@ -75,6 +75,7 @@ copilot = { version = "latest", minimum_release_age = "0s", auto_update = "1h" }
 herdr = { version = "latest", minimum_release_age = "0s", auto_update = "1h" }
 opencode = { version = "latest", minimum_release_age = "0s", auto_update = "1h" }
 pi = { version = "latest", minimum_release_age = "0s", auto_update = "1h" }
+go = "1.27.5"
 
 [tasks."azure:extensions"]
 description = "Install the Azure CLI extensions used by this setup"
