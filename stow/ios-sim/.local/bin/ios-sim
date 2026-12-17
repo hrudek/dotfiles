@@ -252,8 +252,8 @@ screenshot() {
 
 run_tests() {
   local xctestrun status=0
-  xctestrun=$(find "$DERIVED/Build/Products" -maxdepth 1 -name "${TEST_SCHEME}_*.xctestrun" 2>/dev/null | head -n 1)
-  [[ -n "$xctestrun" ]] || xctestrun=$(find "$DERIVED/Build/Products" -maxdepth 1 -name '*.xctestrun' 2>/dev/null | head -n 1)
+  xctestrun=$(find "$DERIVED/Build/Products" -maxdepth 1 -name "${TEST_SCHEME}_*.xctestrun" 2>/dev/null | head -n 1 || true)
+  [[ -n "$xctestrun" ]] || xctestrun=$(find "$DERIVED/Build/Products" -maxdepth 1 -name '*.xctestrun' 2>/dev/null | head -n 1 || true)
   [[ -n "$xctestrun" ]] || die "no .xctestrun in $DERIVED/Build/Products (is $TEST_SCHEME a test scheme?)"
   start_device
   step "$DEVICE running"
