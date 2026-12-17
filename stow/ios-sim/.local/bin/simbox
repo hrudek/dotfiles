@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# simbox lives in its own virtualenv (~/code/simbox); this puts it on PATH. Override with SIMBOX_BIN.
+bin=${SIMBOX_BIN:-$HOME/code/simbox/.venv/bin/simbox}
+[[ -x "$bin" ]] || { echo "simbox: $bin is missing (clone github.com/anshpay/simbox to ~/code/simbox and run: uv venv && uv pip install -e .)" >&2; exit 127; }
+exec "$bin" "$@"
