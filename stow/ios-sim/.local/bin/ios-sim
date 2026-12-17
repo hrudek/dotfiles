@@ -39,7 +39,7 @@ ids live side by side. Build, run and test take a machine-wide lock (~/.cache/io
 take turns instead of starving the machine.
 
 Outputs: ~/.cache/ios-sim/<project>-<hash>/ (build.log, tests/, screenshot.png); DerivedData next to it.
-Long runs (first boot 5-7 min, test suites): start them with `systemd-run --user --wait --collect -p
+Long runs (first boot 5-7 min, test suites): start them with `systemd-run --user --wait --collect -P -p
 WorkingDirectory=$PWD ios-sim test`, so an agent restart does not kill them.
 
 Known x86sim limits
@@ -181,6 +181,7 @@ generate() {
     schemes=$(xs 300 tool xcodebuild -list -json "${container[@]}" 2>/dev/null \
       | sed -n '/^{/,$p' | jq -r '(.workspace // .project).schemes[]') || die "xcodebuild -list failed"
     name=$(basename "${container[1]}"); name=${name%.*}
+    [[ -n "$schemes" ]] || die "no schemes in ${container[1]} (set SCHEME in .ios-sim)"
     if [[ $(wc -l <<< "$schemes") == 1 ]]; then SCHEME=$schemes
     elif grep -qx "$name" <<< "$schemes"; then SCHEME=$name
     else die "several schemes, pick one with --scheme or SCHEME= in .ios-sim: $(tr '\n' ' ' <<< "$schemes")"
@@ -287,15 +288,20 @@ case $cmd in
   help) usage ;;
   devices) require "$SIMBOX"; sb 120 native devices --json | jq -r '.[] | "\(.name)\t\(.model)\t\(.os)\t\(.state)"' ;;
   doctor) doctor ;;
-  stop) require "$SIMBOX"; sb 300 native stop "$DEVICE" >/dev/null && echo "Stopped $DEVICE" ;;
-  screenshot) require "$SIMBOX"; project_setup; screenshot "${1:-}" ;;
+  stop) require "$SIMBOX"; hold_lock; sb 300 native stop "$DEVICE" >/dev/null && echo "Stopped $DEVICE" ;;
+  screenshot)
+    require "$SIMBOX"
+    if [[ -n "${1:-}" ]]; then screenshot "$1"; else project_setup; screenshot; fi ;;
   build|run|test)
     require "$SIMBOX" "$X86SIM"
+    no_build=false
+    if [[ "$cmd" != build && "${1:-}" == --no-build ]]; then no_build=true; shift; fi
+    # Options go before the command; after it only `--no-build` and, for test, `-- <x86sim test args>`.
+    if [[ "$cmd" == test && "${1:-}" == -- ]]; then shift
+    elif (($#)); then die "unexpected '$1' after $cmd: options go before the command (ios-sim help)"
+    fi
     hold_lock
     project_setup
-    no_build=false
-    if [[ "${1:-}" == --no-build ]]; then no_build=true; shift; fi
-    [[ "${1:-}" == -- ]] && shift
     generate
     case $cmd in
       build) build ;;

@@ -13,5 +13,5 @@
 
 - Build, run and test iOS apps locally with `ios-sim` (simbox + x86sim, no Mac): `ios-sim build|run|test`; `ios-sim help` for config (`.ios-sim`) and known limits.
 - Use the shared devices `iphone-duo` and `apple-watch` (paired). Never create per-project devices.
-- Long runs (first boot, test suites): `systemd-run --user --wait --collect -p WorkingDirectory=$PWD ios-sim test`, so agent restarts don't kill them.
+- Long runs (first boot, test suites): `systemd-run --user --wait --collect -P -p WorkingDirectory=$PWD ios-sim test`, so agent restarts don't kill them.
 - macOS CI only for what Linux cannot do: signing, archives, TestFlight, App Intents metadata checks.
