@@ -8,6 +8,7 @@ ghostty
 gitconfig
 hypr
 herdr
+ios-sim
 mise
 nvim
 omarchy-shell

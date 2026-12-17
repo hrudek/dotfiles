@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# The x86sim engine that simbox installed (simbox engine install --backend x86sim). Override with X86SIM.
+bin=${X86SIM:-$HOME/.local/share/simbox/engine/x86sim/current/x86sim.AppImage}
+[[ -x "$bin" ]] || { echo "x86sim: $bin is missing (install it with: simbox engine install --backend x86sim)" >&2; exit 127; }
+exec "$bin" "$@"

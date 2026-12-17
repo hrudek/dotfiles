@@ -8,6 +8,7 @@ flameshot
 ghostty
 gitconfig
 herdr
+ios-sim
 i3
 i3status
 mise

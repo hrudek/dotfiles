@@ -21,6 +21,8 @@ ghostty
 gnupg
 jq
 libsecret
+# rsvg-convert: x86sim's asset catalog compiler rasterises SVG assets with it (ios-sim).
+librsvg
 pass
 pinentry
 # Idle-on-battery sleep (stow/hypr/.config/hypr/hypridle.conf).

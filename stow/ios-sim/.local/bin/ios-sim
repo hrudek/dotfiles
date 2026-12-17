@@ -1,0 +1,314 @@
+#!/usr/bin/env bash
+# ios-sim: build, run and test any iOS project on this Linux machine with simbox + x86sim (no Mac).
+# Run it from the project (or any folder below it). `ios-sim help` explains everything.
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage: ios-sim [options] <command> [args]
+
+Commands
+  build              xcodegen (if project.yml) + build the app for the simulator
+  run [--no-build]   build, install and launch the app on the shared phone, then take a screenshot
+  test [--no-build] [-- x86sim-test-args]
+                     build-for-testing and run the XCTest bundles on the phone (junit.xml + results.json)
+  screenshot [FILE]  screenshot of the phone (default: the output folder)
+  stop               stop the phone (it stays booted otherwise, so the next run is fast)
+  devices            the simulator devices and their state
+  doctor             is the toolchain ready (simbox, x86sim, xcodegen, devices)
+  help               this text
+
+Options (also settable in a .ios-sim file, see below)
+  --scheme S         app scheme (default: the only scheme, or the one named like the project)
+  --test-scheme S    scheme for `test` (default: the app scheme)
+  --device NAME      phone (default iphone-duo)
+  --config C         build configuration (default Debug)
+  --bundle-id ID     app bundle id (default: read from the built app)
+  --launch-arg A     extra launch argument for `run` (repeatable)
+
+Per-project config: a `.ios-sim` file (shell KEY=VALUE) in the project, found upwards from the current folder:
+  PROJECT_DIR=ios        folder with project.yml / *.xcodeproj, relative to the .ios-sim file
+  SCHEME=App  TEST_SCHEME=AppTests  CONFIG=Debug  BUNDLE_ID=dev.example.app  DEVICE=iphone-duo
+  WATCH_DEVICE=apple-watch  LAUNCH_ARGS=(-Flag YES)  PREBUILD='./scripts/gen.sh'
+  BUILD_SETTINGS=(KEY=VALUE ...)   extra xcodebuild settings for the Linux build only
+Without it, the project folder is the nearest folder (upwards) with project.yml, *.xcworkspace or *.xcodeproj.
+
+Shared devices: every project uses the same two devices, `iphone-duo` (iPhone Duo, iOS 27.2) and `apple-watch`
+(Apple Watch Series 12 46mm, paired with iphone-duo). Do not create devices per project. Apps of different bundle
+ids live side by side. Build, run and test take a machine-wide lock (~/.cache/ios-sim.lock), so parallel agents
+take turns instead of starving the machine.
+
+Outputs: ~/.cache/ios-sim/<project>-<hash>/ (build.log, tests/, screenshot.png); DerivedData next to it.
+Long runs (first boot 5-7 min, test suites): start them with `systemd-run --user --wait --collect -P -p
+WorkingDirectory=$PWD ios-sim test`, so an agent restart does not kill them.
+
+Known x86sim limits
+  - Optional `@Entry` environment values need an explicit `= nil`.
+  - App Intents metadata (Metadata.appintents) is not produced for watch extensions; checks for it need macOS CI.
+  - A companion watch app only launches on a watch paired with the phone, after both rebooted:
+    `x86sim pair apple-watch iphone-duo` (already done for the shared devices).
+  - The first launch after an install can crash in the translator while x86sim still pre-translates the app;
+    `run` retries the launch.
+  - SVG assets need rsvg-convert on the host (librsvg2-bin); Metal shaders need `x86sim dev setup metal` once.
+  - Signing, archives and TestFlight still need macOS (CI).
+EOF
+}
+
+die() { echo "ios-sim: $*" >&2; exit 1; }
+step() { local t=$((SECONDS - mark)); mark=$SECONDS; echo "- $1 ($((t / 60))m $((t % 60))s)"; }
+mark=$SECONDS
+all_args=("$@")
+
+SIMBOX=${SIMBOX:-$(command -v simbox || echo "$HOME/code/simbox/.venv/bin/simbox")}
+X86SIM=${X86SIM:-$HOME/.local/share/simbox/engine/x86sim/current/x86sim.AppImage}
+XCODEGEN=${XCODEGEN:-$(command -v xcodegen || echo "$HOME/.local/share/omarchy-apple-dev/xcodegen/current/xcodegen")}
+LOCK=${IOS_SIM_LOCK:-$HOME/.cache/ios-sim.lock}
+
+# Settings: environment < .ios-sim < command line.
+SCHEME=${SCHEME:-} TEST_SCHEME=${TEST_SCHEME:-} CONFIG=${CONFIG:-} BUNDLE_ID=${BUNDLE_ID:-}
+DEVICE=${DEVICE:-} WATCH_DEVICE=${WATCH_DEVICE:-} PROJECT_DIR=${PROJECT_DIR:-} PREBUILD=${PREBUILD:-}
+LAUNCH_ARGS=() BUILD_SETTINGS=()
+
+find_up() { # $1: test, prints the first folder from $PWD upwards for which it holds
+  local dir=$PWD
+  while :; do
+    if "$1" "$dir"; then echo "$dir"; return 0; fi
+    [[ "$dir" == / ]] && return 1
+    dir=$(dirname "$dir")
+  done
+}
+has_config() { [[ -f "$1/.ios-sim" ]]; }
+has_project() { compgen -G "$1/project.yml" >/dev/null || compgen -G "$1/*.xcworkspace" >/dev/null \
+  || compgen -G "$1/*.xcodeproj" >/dev/null; }
+
+if config_dir=$(find_up has_config); then
+  # shellcheck source=/dev/null
+  source "$config_dir/.ios-sim"
+  [[ -z "$PROJECT_DIR" || "$PROJECT_DIR" == /* ]] || PROJECT_DIR="$config_dir/$PROJECT_DIR"
+  PROJECT_DIR=${PROJECT_DIR:-$config_dir}
+fi
+
+cli_launch_args=()
+while (($#)); do
+  case $1 in
+    --scheme) SCHEME=$2; shift 2 ;;
+    --test-scheme) TEST_SCHEME=$2; shift 2 ;;
+    --device) DEVICE=$2; shift 2 ;;
+    --config) CONFIG=$2; shift 2 ;;
+    --bundle-id) BUNDLE_ID=$2; shift 2 ;;
+    --launch-arg) cli_launch_args+=("$2"); shift 2 ;;
+    -h|--help) usage; exit 0 ;;
+    -*) die "unknown option $1 (ios-sim help)" ;;
+    *) break ;;
+  esac
+done
+((${#cli_launch_args[@]})) && LAUNCH_ARGS+=("${cli_launch_args[@]}")
+cmd=${1:-help}
+(($#)) && shift
+DEVICE=${DEVICE:-iphone-duo} WATCH_DEVICE=${WATCH_DEVICE:-apple-watch} CONFIG=${CONFIG:-Debug}
+
+require() {
+  local tool
+  for tool in "$@"; do [[ -x "$tool" ]] || die "missing $tool (ios-sim doctor)"; done
+}
+
+sb() { local s=$1; shift; timeout "$s" "$SIMBOX" "$@"; }
+xs() { local s=$1; shift; timeout "$s" "$X86SIM" "$@"; }
+phone() { local s=$1; shift; timeout "$s" "$X86SIM" --phone "$DEVICE" "$@"; }
+
+device_state() { # $1: name; empty when the device does not exist
+  sb 120 native devices --json | jq -r --arg n "$1" '.[] | select(.name == $n) | .state'
+}
+
+# Boots $DEVICE when it is not running; creates it from the iphone-duo preset when it is missing.
+start_device() {
+  local state
+  state=$(device_state "$DEVICE")
+  if [[ -z "$state" ]]; then
+    echo "Creating $DEVICE (first boot takes 5-7 minutes)"
+    sb 600 native create "$DEVICE" --preset iphone-duo --gpu auto >/dev/null
+    state=$(device_state "$DEVICE")
+  fi
+  [[ "$state" == running ]] || sb 1900 native boot "$DEVICE" --timeout 1500 --wait-slot 300 >/dev/null \
+    || die "could not boot $DEVICE (see above; x86sim check)"
+}
+
+# Re-runs this command under the machine-wide simulator lock (flock -o: a phone left booted does not keep it).
+hold_lock() {
+  [[ -z "${IOS_SIM_LOCKED:-}" ]] || return 0
+  mkdir -p "$(dirname "$LOCK")"
+  flock -n "$LOCK" true || echo "Waiting for another simulator job ($LOCK)"
+  local status=0
+  IOS_SIM_LOCKED=1 flock -o -w 2700 -E 75 "$LOCK" "$0" ${all_args[@]+"${all_args[@]}"} || status=$?
+  ((status != 75)) || echo "ios-sim: another simulator job still holds $LOCK after 45 minutes" >&2
+  exit "$status"
+}
+
+project_setup() {
+  if [[ -z "$PROJECT_DIR" ]]; then
+    PROJECT_DIR=$(find_up has_project) || die "no project.yml, *.xcworkspace or *.xcodeproj here or above (or set PROJECT_DIR in .ios-sim)"
+  fi
+  [[ -d "$PROJECT_DIR" ]] || die "PROJECT_DIR $PROJECT_DIR does not exist"
+  cd "$PROJECT_DIR"
+  local key top
+  # Named after the repository (worktrees and subfolders such as ios/ get their own hash).
+  top=$(git rev-parse --show-toplevel 2>/dev/null || echo "$PROJECT_DIR")
+  key="$(basename "$top")-$(sha256sum <<< "$PROJECT_DIR" | cut -c1-10)"
+  OUT=${OUT:-$HOME/.cache/ios-sim/$key}
+  DERIVED=${DERIVED:-$OUT/DerivedData}
+  mkdir -p "$OUT"
+}
+
+generate() {
+  if [[ -n "$PREBUILD" ]]; then
+    bash -c "$PREBUILD" > "$OUT/prebuild.log" 2>&1 || { tail -n 30 "$OUT/prebuild.log"; die "PREBUILD failed"; }
+    step 'Ran PREBUILD'
+  fi
+  if [[ -f project.yml && "${no_build:-false}" != true ]]; then
+    require "$XCODEGEN"
+    timeout 300 "$XCODEGEN" generate --quiet
+    step 'Generated the Xcode project (xcodegen)'
+  fi
+  local ws proj
+  ws=$(find . -maxdepth 1 -name '*.xcworkspace' | head -n 1)
+  proj=$(find . -maxdepth 1 -name '*.xcodeproj' | head -n 1)
+  if [[ -n "$ws" ]]; then container=(-workspace "${ws#./}")
+  elif [[ -n "$proj" ]]; then container=(-project "${proj#./}")
+  else die "no *.xcworkspace or *.xcodeproj in $PROJECT_DIR"
+  fi
+  if [[ -z "$SCHEME" ]]; then
+    local schemes name
+    schemes=$(xs 300 tool xcodebuild -list -json "${container[@]}" 2>/dev/null \
+      | sed -n '/^{/,$p' | jq -r '(.workspace // .project).schemes[]') || die "xcodebuild -list failed"
+    name=$(basename "${container[1]}"); name=${name%.*}
+    [[ -n "$schemes" ]] || die "no schemes in ${container[1]} (set SCHEME in .ios-sim)"
+    if [[ $(wc -l <<< "$schemes") == 1 ]]; then SCHEME=$schemes
+    elif grep -qx "$name" <<< "$schemes"; then SCHEME=$name
+    else die "several schemes, pick one with --scheme or SCHEME= in .ios-sim: $(tr '\n' ' ' <<< "$schemes")"
+    fi
+  fi
+  TEST_SCHEME=${TEST_SCHEME:-$SCHEME}
+}
+
+xcodebuild_sim() { # $1: action, $2: scheme
+  xs 1800 tool xcodebuild "$1" "${container[@]}" -scheme "$2" -configuration "$CONFIG" \
+    -destination 'generic/platform=iOS Simulator' -derivedDataPath "$DERIVED" \
+    COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' \
+    ${BUILD_SETTINGS[@]+"${BUILD_SETTINGS[@]}"} > "$OUT/build.log" 2>&1 \
+    || { grep -E 'error:|BUILD FAILED|^metal: |^\s+(Compile|Ld|PhaseScript|CopySwiftLibs)' "$OUT/build.log" | sort -u | head -n 40 || true
+         die "$1 of $2 failed, log: $OUT/build.log"; }
+}
+
+build() {
+  xcodebuild_sim build "$SCHEME"
+  step "Built $SCHEME ($CONFIG)"
+}
+
+app_path() {
+  local products="$DERIVED/Build/Products/$CONFIG-iphonesimulator" app
+  app="$products/$SCHEME.app"
+  [[ -d "$app" ]] || app=$(find "$products" -maxdepth 1 -name '*.app' 2>/dev/null | head -n 1)
+  [[ -n "$app" && -d "$app" ]] || die "no built app in $products (run without --no-build)"
+  echo "$app"
+}
+
+bundle_id() { # $1: app
+  [[ -z "$BUNDLE_ID" ]] || { echo "$BUNDLE_ID"; return; }
+  python3 -I -c 'import plistlib,sys; print(plistlib.load(open(sys.argv[1], "rb"))["CFBundleIdentifier"])' \
+    "$1/Info.plist"
+}
+
+run_app() {
+  local app bundle attempt launched=false
+  app=$(app_path)
+  bundle=$(bundle_id "$app")
+  start_device
+  phone 60 status_bar override --time 9:41 >/dev/null 2>&1 || true
+  sb 600 native install "$DEVICE" "$app" >/dev/null || die "install on $DEVICE failed"
+  step "Booted $DEVICE and installed $bundle"
+  # x86sim pre-translates a new build in the background; a launch before that can crash, so it is retried.
+  for attempt in 1 2 3; do
+    ((attempt == 1)) || sleep $(((attempt - 1) * 30))
+    if ! phone 180 launch --terminate-running-process "$bundle" ${LAUNCH_ARGS[@]+"${LAUNCH_ARGS[@]}"} >/dev/null; then
+      echo "Launch $attempt: x86sim could not launch $bundle"; continue
+    fi
+    sleep 15
+    if phone 60 pidof "$bundle" >/dev/null 2>&1; then launched=true; break; fi
+    echo "Launch $attempt: $bundle quit"
+  done
+  if [[ "$launched" != true ]]; then
+    phone 120 logs "$bundle" --lines 40 --translator 15 || true
+    die "$bundle did not stay running"
+  fi
+  step "Launched $bundle"
+  screenshot "$OUT/screenshot.png"
+}
+
+screenshot() {
+  local file=${1:-$OUT/screenshot.png}
+  sb 90 native screenshot "$DEVICE" --out "$file" >/dev/null || die "no screenshot of $DEVICE"
+  echo "Screenshot: $file"
+}
+
+run_tests() {
+  local xctestrun status=0
+  xctestrun=$(find "$DERIVED/Build/Products" -maxdepth 1 -name "${TEST_SCHEME}_*.xctestrun" 2>/dev/null | head -n 1)
+  [[ -n "$xctestrun" ]] || xctestrun=$(find "$DERIVED/Build/Products" -maxdepth 1 -name '*.xctestrun' 2>/dev/null | head -n 1)
+  [[ -n "$xctestrun" ]] || die "no .xctestrun in $DERIVED/Build/Products (is $TEST_SCHEME a test scheme?)"
+  start_device
+  step "$DEVICE running"
+  mkdir -p "$OUT/tests"
+  xs 1500 test "$DEVICE" --xctestrun "$xctestrun" --junit "$OUT/tests/junit.xml" --json "$OUT/tests/results.json" \
+    "$@" > "$OUT/tests/test.log" 2>&1 || status=$?
+  tail -n 25 "$OUT/tests/test.log"
+  step "Tests finished (exit $status), log: $OUT/tests/test.log"
+  return "$status"
+}
+
+doctor() {
+  local ok=true tool
+  for tool in "$SIMBOX" "$X86SIM" "$XCODEGEN" "$(command -v jq || echo jq)" "$(command -v flock || echo flock)" \
+    "$(command -v rsvg-convert || echo rsvg-convert)"; do
+    if [[ -x "$tool" ]]; then echo "ok   $tool"; else echo "MISS $tool"; ok=false; fi
+  done
+  command -v rsvg-convert >/dev/null || echo '     rsvg-convert: apt install librsvg2-bin (SVG assets in asset catalogs)'
+  echo 'note Metal shaders need the Metal toolchain once: x86sim dev setup metal'
+  [[ -x "$X86SIM" ]] || { echo 'x86sim is missing: simbox engine install --backend x86sim'; exit 1; }
+  local d
+  for d in "$DEVICE" "$WATCH_DEVICE"; do
+    if [[ -n "$(device_state "$d")" ]]; then echo "ok   device $d ($(device_state "$d"))"
+    else echo "MISS device $d (ios-sim run creates the phone; the watch: simbox native create $d --preset watch-12-46)"; ok=false
+    fi
+  done
+  xs 120 check 2>&1 | grep -E '^(fail|warn) |^ready' | cut -c1-160 || true
+  [[ "$ok" == true ]]
+}
+
+case $cmd in
+  help) usage ;;
+  devices) require "$SIMBOX"; sb 120 native devices --json | jq -r '.[] | "\(.name)\t\(.model)\t\(.os)\t\(.state)"' ;;
+  doctor) doctor ;;
+  stop) require "$SIMBOX"; hold_lock; sb 300 native stop "$DEVICE" >/dev/null && echo "Stopped $DEVICE" ;;
+  screenshot)
+    require "$SIMBOX"
+    if [[ -n "${1:-}" ]]; then screenshot "$1"; else project_setup; screenshot; fi ;;
+  build|run|test)
+    require "$SIMBOX" "$X86SIM"
+    no_build=false
+    if [[ "$cmd" != build && "${1:-}" == --no-build ]]; then no_build=true; shift; fi
+    # Options go before the command; after it only `--no-build` and, for test, `-- <x86sim test args>`.
+    if [[ "$cmd" == test && "${1:-}" == -- ]]; then shift
+    elif (($#)); then die "unexpected '$1' after $cmd: options go before the command (ios-sim help)"
+    fi
+    hold_lock
+    project_setup
+    generate
+    case $cmd in
+      build) build ;;
+      run) [[ "$no_build" == true ]] || build; run_app ;;
+      test) [[ "$no_build" == true ]] || { xcodebuild_sim build-for-testing "$TEST_SCHEME"; step "Built $TEST_SCHEME for testing"; }
+            run_tests "$@" ;;
+    esac
+    ;;
+  *) die "unknown command $cmd (ios-sim help)" ;;
+esac
