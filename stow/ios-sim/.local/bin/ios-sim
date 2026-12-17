@@ -265,7 +265,7 @@ doctor() {
   for tool in "$SIMBOX" "$X86SIM" "$XCODEGEN" "$(command -v jq || echo jq)" "$(command -v flock || echo flock)"; do
     if [[ -x "$tool" ]]; then echo "ok   $tool"; else echo "MISS $tool"; ok=false; fi
   done
-  [[ -x "$X86SIM" ]] || { echo 'x86sim is missing: simbox engine install x86sim'; exit 1; }
+  [[ -x "$X86SIM" ]] || { echo 'x86sim is missing: simbox engine install --backend x86sim'; exit 1; }
   local d
   for d in "$DEVICE" "$WATCH_DEVICE"; do
     if [[ -n "$(device_state "$d")" ]]; then echo "ok   device $d ($(device_state "$d"))"
