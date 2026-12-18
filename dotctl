@@ -444,38 +444,6 @@ doctor_docker() {
   fi
 }
 
-# 1Password CLI from 1Password's signed APT repository. The package installs op
-# setgid onepassword-cli, which the desktop app integration requires. Inside
-# WSL that integration is unavailable; use the Windows op.exe instead.
-apt_onepassword_cli() (
-  local arch directory
-  if dpkg-query -W -f='${db:Status-Abbrev}' 1password-cli 2>/dev/null | grep -q '^ii '; then
-    ok "1Password CLI is installed"
-    return
-  fi
-  arch="$(dpkg --print-architecture)"
-  case "$arch" in
-    amd64|arm64) ;;
-    *) warn "1Password publishes no APT package for $arch; skipping the 1Password CLI"; return ;;
-  esac
-  info "Installing the 1Password CLI from 1Password's APT repository"
-  if ! grep -Eq '^[^#]*https://downloads\.1password\.com/linux/debian' /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null; then
-    if $DRY_RUN; then
-      info "Would configure 1Password's signed APT repository ($arch)"
-    else
-      directory="$(mktemp -d)"
-      trap 'rm -rf -- "$directory"' EXIT
-      curl -fsSL --retry 2 --connect-timeout 10 --max-time 60 https://downloads.1password.com/linux/keys/1password.asc -o "$directory/1password.asc"
-      printf 'Types: deb\nURIs: https://downloads.1password.com/linux/debian/%s\nSuites: stable\nComponents: main\nArchitectures: %s\nSigned-By: /etc/apt/keyrings/1password.asc\n' "$arch" "$arch" > "$directory/1password.sources"
-      run sudo install -d -m 755 /etc/apt/keyrings
-      run sudo install -m 644 "$directory/1password.asc" /etc/apt/keyrings/1password.asc
-      run sudo install -m 644 "$directory/1password.sources" /etc/apt/sources.list.d/dotctl-1password.sources
-    fi
-  fi
-  run sudo apt-get update
-  run sudo apt-get install -y --no-install-recommends 1password-cli
-)
-
 # Rex (Superlogical) from its signed APT repository. The key has no public URL,
 # so it is committed and checked against its fingerprint. Debian ships an
 # unrelated package named rex, so APT is pinned to Superlogical's.
@@ -841,25 +809,25 @@ system_layer() {
     ubuntu)
       ubuntu_prerequisites
       apt_docker
-      apt_onepassword_cli
       apt_rex
+      install_deadbolt "$mode"
       ;;
     debian)
       ubuntu_prerequisites
       apt_docker
-      apt_onepassword_cli
       apt_rex
+      install_deadbolt "$mode"
       ensure_fish_login_shell
       ;;
     ubuntu-wsl)
       ubuntu_prerequisites
       apt_docker
-      apt_onepassword_cli
       apt_rex
       ensure_fish_login_shell
       ;;
     omarchy)
       omarchy_prerequisites
+      install_deadbolt "$mode"
       ensure_docker_service
       ensure_docker_group
       ensure_omarchy_power_settings
@@ -919,6 +887,24 @@ remove_legacy_git_links() {
     case "$target" in
       *stow/gitconfig/.gitconfig|*stow/git-personal/.gitconfig.profile|*stow/git-work/.gitconfig.profile)
         info "Removing legacy Git config link: $path"
+        run rm -f -- "$path"
+        ;;
+    esac
+  done
+}
+
+# Links into stow/1password and stow/ssh/.ssh/config.d/1password.conf, both
+# removed when Deadbolt replaced 1Password; Stow does not remove links to files
+# that left a package. The 1password.conf snippet would keep ssh on the
+# 1Password agent.
+remove_legacy_onepassword_links() {
+  local path
+  for path in "$HOME/.ssh/config.d/1password.conf" "$HOME/.local/bin/op" \
+    "$HOME/.config/1Password/ssh/agent.toml" "$HOME/.config/1Password/ssh"; do
+    [[ -L "$path" ]] || continue
+    case "$(readlink "$path")" in
+      *stow/1password/*|*stow/ssh/.ssh/config.d/1password.conf)
+        info "Removing legacy 1Password link: $path"
         run rm -f -- "$path"
         ;;
     esac
@@ -1230,6 +1216,7 @@ stow_layer() {
   # without a Git config. The legacy links do not conflict with the new tree.
   remove_legacy_git_links
   remove_gh_generated_gitconfig
+  remove_legacy_onepassword_links
   ((${#stow_args[@]})) && run stow -d "$STOW_DIR" -t "$HOME" "${stow_args[@]}"
   if ((${#selected_no_folding[@]})); then
     run stow "${STOW_NO_FOLDING_ARGS[@]}" -d "$STOW_DIR" -t "$HOME" -R "${selected_no_folding[@]}"
@@ -1304,7 +1291,6 @@ windows_dotfiles_layer() {
   copy_tree "$STOW_DIR/herdr/.config/herdr" "$HOME/.config/herdr"
   copy_tree "$STOW_DIR/opencode/.config/opencode" "$HOME/.config/opencode"
   copy_tree "$STOW_DIR/nvim/.config/nvim" "$local_appdata/nvim"
-  copy_tree "$STOW_DIR/1password/.config/1Password/ssh" "$local_appdata/1Password/config/ssh"
   run mkdir -p "$HOME/.claude" "$HOME/.codex" "$HOME/.copilot" "$HOME/.local/bin"
   install_windows_git_bash_launcher "$HOME/.local/bin"
   windows_add_to_user_path "$HOME/.local/bin"
@@ -2038,181 +2024,112 @@ sync_integrations() {
   fi
 }
 
-# --- 1Password: SSH keys, signing material, Git signing ----------------------
-# Everything secret lives in the 1Password vault "Dev Keys". Desktops use the
-# 1Password app (SSH agent + CLI integration). Headless machines (servers, the
-# Raspberry Pi) use a service account (read-only, or read+write when created
-# with write_items) whose token is stored in
-# ~/.config/op/service-account.env, and a user ssh-agent that dotctl fills
-# with the vault's SSH keys at start (keys never touch the disk).
-OP_VAULT="Dev Keys"
-OP_SA_ENV="$HOME/.config/op/service-account.env"
-# Vaults of the service account, for the op wrapper (stow/1password).
-OP_SA_VAULTS="$HOME/.config/op/service-account.vaults"
-OP_STATE_DIR="$HOME/.local/state/dotctl/1password"
-OP_SSH_PUB_DIR="$HOME/.ssh/1password"
-OP_DESKTOP_SOCK="$HOME/.1password/agent.sock"
-OP_SETTINGS="$HOME/.config/1Password/settings/settings.json"
-OP_FILES="$REPO/packages/1password-files.txt"
-OP_AGENT_UNIT=dotctl-op-ssh-agent.service
-OP_GIT_SIGNING_CONFIG="$HOME/.config/git/signing"
-OP_GIT_ALLOWED_SIGNERS="$HOME/.config/git/allowed_signers"
-# Settings the desktop integration needs; settings.json is protected by
-# authentication tags, so they can only be switched on in the app itself.
-OP_REQUIRED_SETTINGS=(
-  "security.authenticatedUnlock.enabled|Settings > Security > Unlock using system authentication"
-  "developers.cliSharedLockState.enabled|Settings > Developer > Integrate with 1Password CLI"
-  "sshAgent.enabled|Settings > Developer > Use the SSH agent"
-)
+# --- Deadbolt: SSH keys, signing material, Git signing -----------------------
+# Everything secret lives in Deadbolt, a vault this device joins once
+# (deadbolt join). SSH keys are ssh items tagged "Dev Keys" with a field
+# file-name; files are document items tagged "dotctl" with a field dotctl-path
+# (below $HOME). deadbolt-ssh-agent.service fills the systemd user ssh-agent
+# with the keys after login (keys never touch the disk).
+DEADBOLT_SSH_TAG="Dev Keys"
+DEADBOLT_DOC_TAG=dotctl
+DEADBOLT_CHANNEL="${DEADBOLT_CHANNEL:-dev}"
+SSH_PUB_DIR="$HOME/.ssh/deadbolt"
+SECRETS_STATE_DIR="$HOME/.local/state/dotctl/deadbolt"
+DEADBOLT_AGENT_UNIT=deadbolt-ssh-agent.service
+# Fallback agent where the system ships no ssh-agent.socket user unit.
+DOTCTL_SSH_AGENT_UNIT=dotctl-ssh-agent.service
+GIT_SIGNING_CONFIG="$HOME/.config/git/signing"
+GIT_ALLOWED_SIGNERS="$HOME/.config/git/allowed_signers"
+# Left behind by the 1Password setup that Deadbolt replaced (removed on apply).
+LEGACY_OP_PUB_DIR="$HOME/.ssh/1password"
+LEGACY_OP_AGENT_UNIT=dotctl-op-ssh-agent.service
 
-# The real CLI, skipping the stow/1password wrapper in ~/.local/bin.
-OP_WRAPPER="$STOW_DIR/1password/.local/bin/op"
-op_real() {
-  local dir wrapper
-  local -a dirs=()
-  wrapper="$(readlink -f "$OP_WRAPPER")"
-  IFS=: read -ra dirs <<<"$PATH"
-  for dir in "${dirs[@]}"; do
-    [[ -n "$dir" && -x "$dir/op" && "$(readlink -f "$dir/op")" != "$wrapper" ]] || continue
-    printf '%s\n' "$dir/op"
-    return 0
-  done
-  return 1
+deadbolt_bin() {
+  command -v deadbolt 2>/dev/null && return 0
+  [[ -x "$HOME/.local/bin/deadbolt" ]] && printf '%s\n' "$HOME/.local/bin/deadbolt"
 }
 
-op_headless_sock() { printf '%s/op-ssh-agent.sock\n' "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; }
-
-op_app_installed() {
-  ! is_wsl && { command -v 1password >/dev/null 2>&1 || [[ -x /opt/1Password/1password ]]; }
+# Never prompts: deadbolt asks only when stdin and stderr are terminals.
+db() {
+  local bin
+  bin="$(deadbolt_bin)" || return 127
+  timeout 60 "$bin" "$@" </dev/null
 }
 
-# desktop | headless | none
-op_mode() {
-  if is_wsl || [[ "$(platform)" == windows ]]; then printf 'none\n'
-  elif op_app_installed && [[ ! -f "$OP_SA_ENV" ]]; then printf 'desktop\n'
-  else printf 'headless\n'
-  fi
-}
+agent_socket() { printf '%s/ssh-agent.socket\n' "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; }
 
-op_cli() {
-  local op
-  op="$(op_real)" || return 127
-  if [[ -f "$OP_SA_ENV" ]]; then
-    OP_SERVICE_ACCOUNT_TOKEN="$(sed -n 's/^OP_SERVICE_ACCOUNT_TOKEN=//p' "$OP_SA_ENV")" timeout 120 "$op" "$@"
-  else
-    timeout 120 "$op" "$@"
-  fi
-}
-
-# Headless machines get your personal account too, so op in a shell has the
-# same access as on a desktop (the stow/1password wrapper signs in on demand).
-OP_ACCOUNT_ADDRESS="${OP_ACCOUNT_ADDRESS:-my.1password.eu}"
-op_personal_account_added() {
-  local op
-  op="$(op_real)" || return 1
-  [[ -n "$(env -u OP_SERVICE_ACCOUNT_TOKEN "$op" account list 2>/dev/null)" ]]
-}
-
-ensure_op_personal_account() {
-  if op_personal_account_added; then
-    ok "Your personal 1Password account is added; op signs in on demand"
+# The standalone CLI from the official install script, into ~/.local/bin.
+# Only the dev channel has releases so far; DEADBOLT_CHANNEL overrides it.
+install_deadbolt() {
+  local mode="${1:-apply}" bin script
+  if bin="$(deadbolt_bin)"; then
+    if [[ "$mode" == update ]]; then
+      info "Updating Deadbolt"
+      run "$bin" update || warn "deadbolt update failed; keeping the installed version"
+    else
+      ok "Deadbolt is installed: $bin"
+    fi
     return
   fi
-  if ! $DRY_RUN && [[ -t 0 && -t 1 ]] && confirm "Add your personal 1Password account here, so op has full access like on a desktop?"; then
-    if env -u OP_SERVICE_ACCOUNT_TOKEN "$(op_real)" account add --address "$OP_ACCOUNT_ADDRESS"; then
-      ok "Added your personal 1Password account; op signs in on demand"
-      return
-    fi
+  info "Installing Deadbolt ($DEADBOLT_CHANNEL channel) to ~/.local/bin"
+  if $DRY_RUN; then show_cmd sh -c "curl -fsSL https://deadbolt.pw/install | DEADBOLT_CHANNEL=$DEADBOLT_CHANNEL sh"; return; fi
+  script="$(mktemp)"
+  if curl -fsSL --retry 2 --connect-timeout 10 --max-time 60 https://deadbolt.pw/install -o "$script" \
+    && DEADBOLT_CHANNEL="$DEADBOLT_CHANNEL" sh "$script"; then
+    ok "Installed Deadbolt: $(deadbolt_bin)"
+  else
+    warn "Could not install Deadbolt; secrets are skipped until it is installed"
+    todo "Install Deadbolt, then load secrets:
+curl -fsSL https://deadbolt.pw/install | DEADBOLT_CHANNEL=$DEADBOLT_CHANNEL sh
+dotctl apply --only secrets"
   fi
-  todo "Add your personal 1Password account so op has full access here (like on a desktop):
-op account add --address $OP_ACCOUNT_ADDRESS   (asks for email, Secret Key, password)
-afterwards op asks only for your password, at most every 30 idle minutes"
+  rm -f -- "${script:?}"
 }
 
-op_missing_settings() {
-  local entry
-  for entry in "${OP_REQUIRED_SETTINGS[@]}"; do
-    jq -e --arg k "${entry%%|*}" '.[$k] == true' "$OP_SETTINGS" >/dev/null 2>&1 || printf '%s\n' "${entry#*|}"
-  done
-}
-
-ensure_onepassword_app() {
-  local autostart="$HOME/.config/autostart/1password.desktop" missing
-  if ! compgen -G "$HOME/.config/autostart/*[oO]ne[pP]assword*.desktop" >/dev/null && [[ ! -f "$autostart" ]]; then
-    info "Starting 1Password at login (its SSH agent only runs with the app)"
-    if ! $DRY_RUN; then
-      mkdir -p "${autostart%/*}"
-      printf '[Desktop Entry]\nType=Application\nName=1Password\nExec=1password --silent\nX-GNOME-Autostart-enabled=true\n# Managed by dotctl\n' > "$autostart"
-    fi
+deadbolt_ready() {
+  local rc=0
+  if ! deadbolt_bin >/dev/null; then
+    warn "Deadbolt is not installed; skipping secrets (dotctl apply --only system)"
+    todo "Install Deadbolt, then load secrets:
+dotctl apply --only system
+dotctl apply --only secrets"
+    return 1
   fi
-  if ! pgrep -x 1password >/dev/null 2>&1 && [[ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]] && ! $DRY_RUN; then
-    info "Starting 1Password"
-    setsid 1password --silent >/dev/null 2>&1 < /dev/null &
-    sleep 3
-  fi
-  for _ in 1 2 3; do
-    missing="$(op_missing_settings)"
-    [[ -z "$missing" ]] && { ok "1Password app integration and SSH agent are enabled"; return 0; }
-    warn "1Password is not fully set up. Sign in to the app and enable:"
-    printf '    %s\n' "${missing//$'\n'/$'\n'    }" >&2
-    if $DRY_RUN || ! [[ -t 0 && -t 1 ]]; then break; fi
-    [[ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]] && { setsid 1password >/dev/null 2>&1 < /dev/null & }
-    read -r -p "Press Enter once these settings are enabled (Ctrl-C to abort) " _ || break
-  done
-  missing="$(op_missing_settings)"
-  [[ -n "$missing" ]] || return 0
-  todo "Finish the 1Password app setup: open 1Password, sign in, and enable
-- ${missing//$'\n'/$'\n'- }
-then: dotctl apply --only secrets"
+  db ls --type ssh --tag "$DEADBOLT_SSH_TAG" >/dev/null 2>&1 || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    3)
+      warn "Deadbolt is locked; skipping secrets (run: deadbolt unlock)"
+      todo "Unlock Deadbolt, then load secrets:
+deadbolt unlock
+dotctl apply --only secrets"
+      ;;
+    *)
+      warn "Deadbolt has no vault on this device or is unreachable (exit $rc); skipping secrets (run: deadbolt join)"
+      todo "Join this device to the Deadbolt vault, then load secrets:
+on a device with the vault: deadbolt devices add   (shows a code)
+here: deadbolt join <code>
+deadbolt unlock
+dotctl apply --only secrets"
+      ;;
+  esac
   return 1
 }
 
-op_todo_service_account() {
-  todo "Give this machine read access to the 1Password vault '$OP_VAULT':
-on a desktop: op service-account create \"dotctl: $1\" --vault \"$OP_VAULT:read_items\"
-store the printed token in 1Password (Private vault), then here:
-dotctl apply --only secrets   (paste the token when asked)"
-}
-
-# Headless machines authenticate with a service account (at least read
-# access to the vault). The token is asked for once and stored with mode 600.
-ensure_op_service_account() {
-  local token host
-  [[ -f "$OP_SA_ENV" ]] && return 0
-  host="$(hostname -s 2>/dev/null || hostname)"
-  if $DRY_RUN || ! [[ -t 0 && -t 1 ]]; then
-    warn "No 1Password service account on this machine; run dotctl interactively to add one"
-    op_todo_service_account "$host"
-    return 1
-  fi
-  info "This machine has no 1Password app. dotctl needs a service account token with read access to the vault '$OP_VAULT'."
-  printf '  Use the item "1Password service account - dotctl %s" in your Private vault, or create one on a desktop:\n' "$host"
-  printf '    op service-account create "dotctl: %s" --vault "%s:read_items"\n' "$host" "$OP_VAULT"
-  read -r -s -p "Service account token (empty to skip): " token; printf '\n'
-  [[ -n "$token" ]] || { warn "Skipping 1Password setup"; op_todo_service_account "$host"; return 1; }
-  if ! OP_SERVICE_ACCOUNT_TOKEN="$token" timeout 120 op vault get "$OP_VAULT" >/dev/null 2>&1; then
-    warn "The token cannot read the vault '$OP_VAULT'; nothing was stored"
-    op_todo_service_account "$host"
-    return 1
-  fi
-  (umask 077; mkdir -p "${OP_SA_ENV%/*}"; printf 'OP_SERVICE_ACCOUNT_TOKEN=%s\n' "$token" > "$OP_SA_ENV")
-  ok "Stored the service account token in $OP_SA_ENV"
-}
-
-# Write a 1Password document to a file. 1Password is the source of truth, but
-# a file changed locally since the last sync is kept (with a warning) instead
-# of being overwritten.
-op_sync_document() {
-  local target="$1" title="$2" state tmp remote local_sum last=""
-  state="$OP_STATE_DIR/$(printf '%s' "$target" | sha256sum | cut -c1-16)"
-  if $DRY_RUN; then info "Would write $target from 1Password '$title'"; return; fi
-  install -d -m 700 "$OP_STATE_DIR"
-  tmp="$(mktemp "$OP_STATE_DIR/download.XXXXXX")"
-  if ! op_cli document get "$title" --vault "$OP_VAULT" --out-file "$tmp" --force >/dev/null 2>&1; then
-    rm -f -- "$tmp"
-    warn "could not read 1Password document '$title'; $target unchanged"
-    todo "Make the 1Password document '$title' (vault '$OP_VAULT') readable, or remove it from packages/1password-files.txt
-then: dotctl apply --only secrets"
+# Write a Deadbolt document to a file. Deadbolt is the source of truth, but a
+# file changed locally since the last sync is kept (with a warning) instead of
+# being overwritten.
+sync_document() {
+  local id="$1" target="$2" title="$3" state dir tmp remote local_sum last=""
+  state="$SECRETS_STATE_DIR/$(printf '%s' "$target" | sha256sum | cut -c1-16)"
+  if $DRY_RUN; then info "Would write $target from Deadbolt '$title'"; return; fi
+  install -d -m 700 "$SECRETS_STATE_DIR"
+  dir="$(mktemp -d "$SECRETS_STATE_DIR/download.XXXXXX")"
+  tmp="$dir/file"
+  if ! db get "$id" -o "$tmp" >/dev/null 2>&1 || [[ ! -f "$tmp" ]]; then
+    rm -rf -- "${dir:?}"
+    warn "could not read Deadbolt document '$title'; $target unchanged"
+    todo "Make the Deadbolt document '$title' ($id) readable, then: dotctl apply --only secrets"
     return
   fi
   remote="$(sha256sum < "$tmp" | cut -d' ' -f1)"
@@ -2220,21 +2137,21 @@ then: dotctl apply --only secrets"
     local_sum="$(sha256sum < "$target" | cut -d' ' -f1)"
     [[ -f "$state" ]] && last="$(<"$state")"
     if [[ "$local_sum" == "$remote" ]]; then
-      rm -f -- "$tmp"; printf '%s\n' "$remote" > "$state"
+      rm -rf -- "${dir:?}"; printf '%s\n' "$remote" > "$state"
       return
     fi
     if [[ "$local_sum" != "$last" ]]; then
-      rm -f -- "$tmp"
+      rm -rf -- "${dir:?}"
       if [[ -z "$last" ]]; then
-        warn "$target already exists and differs from 1Password '$title'; keeping it"
-        todo "$target already existed on this machine and differs from 1Password '$title'. Keep one:
-use the 1Password version: rm \"$target\" && dotctl apply --only secrets
-or replace the 1Password version: op document edit \"$title\" --vault \"$OP_VAULT\" \"$target\""
+        warn "$target already exists and differs from Deadbolt '$title'; keeping it"
+        todo "$target already existed on this machine and differs from Deadbolt '$title'. Keep one:
+use the Deadbolt version: rm \"$target\" && dotctl apply --only secrets
+or replace the Deadbolt version: deadbolt set $id file=\"$target\""
         return
       fi
-      warn "$target was changed locally; keeping it. Upload it with: op document edit \"$title\" --vault \"$OP_VAULT\" \"$target\""
-      todo "Upload your local change of $target to 1Password (or delete the file to restore the 1Password version):
-op document edit \"$title\" --vault \"$OP_VAULT\" \"$target\"
+      warn "$target was changed locally; keeping it. Upload it with: deadbolt set $id file=\"$target\""
+      todo "Upload your local change of $target to Deadbolt (or delete the file to restore the Deadbolt version):
+deadbolt set $id file=\"$target\"
 then: dotctl apply --only secrets"
       return
     fi
@@ -2242,128 +2159,180 @@ then: dotctl apply --only secrets"
   install -d -m 700 "${target%/*}"
   chmod 600 "$tmp"
   mv -f -- "$tmp" "$target"
+  rm -rf -- "${dir:?}"
   printf '%s\n' "$remote" > "$state"
-  info "Updated $target from 1Password"
+  info "Updated $target from Deadbolt"
 }
 
-op_sync_files() {
-  local line rel title count=0
-  while IFS= read -r line; do
-    rel="${line%%|*}"; title="${line#*|}"
-    [[ -n "$rel" && -n "$title" && "$line" == *"|"* ]] || die "invalid line in $OP_FILES: $line"
-    op_sync_document "$HOME/$rel" "$title"
+# Document items tagged "dotctl", each written to $HOME/<dotctl-path>.
+sync_documents() {
+  local items id title rel count=0
+  items="$(db ls --type document --tag "$DEADBOLT_DOC_TAG")" \
+    || { warn "could not list Deadbolt documents tagged '$DEADBOLT_DOC_TAG'"; return; }
+  while IFS=$'\t' read -r id title _; do
+    [[ -n "$id" ]] || continue
+    rel="$(db get -f dotctl-path "$id" 2>/dev/null)" || rel=""
+    rel="${rel#./}"
+    if [[ -z "$rel" || "$rel" == /* || "/$rel/" == */../* ]]; then
+      warn "Deadbolt document '$title' ($id) has no valid dotctl-path (a path below \$HOME); skipping it"
+      continue
+    fi
+    sync_document "$id" "$HOME/$rel" "$title"
     count=$((count + 1))
-  done < <(load_list "$OP_FILES")
-  ok "$count file(s) from 1Password are in place"
+  done <<<"$items"
+  ok "$count file(s) from Deadbolt are in place"
 }
 
-# Public keys of all SSH Key items, named after their "file name" field, so
-# IdentityFile can select a key held by the agent.
-op_export_public_keys() {
-  local items name key title file
+# Public keys of all "Dev Keys" SSH items, named after their file-name field,
+# so IdentityFile can select a key held by the agent.
+export_public_keys() {
+  local items id title name key file count=0
   local -a wanted=()
-  items="$(op_cli item list --vault "$OP_VAULT" --categories "SSH Key" --format json | op_cli item get - --vault "$OP_VAULT" --format json | jq -s -c '.[]')" \
-    || { warn "could not list SSH keys in '$OP_VAULT'"; todo "Check 1Password access (op item list --vault \"$OP_VAULT\"), then: dotctl apply --only secrets"; return 1; }
-  $DRY_RUN && { info "Would export $(grep -c . <<<"$items") public SSH key(s) to $OP_SSH_PUB_DIR"; return; }
-  install -d -m 700 "$OP_SSH_PUB_DIR"
-  while IFS=$'\t' read -r name key title; do
-    [[ -n "$name" && -n "$key" ]] || continue
-    file="$OP_SSH_PUB_DIR/$name.pub"
+  items="$(db ls --type ssh --tag "$DEADBOLT_SSH_TAG")" \
+    || { warn "could not list Deadbolt SSH keys tagged '$DEADBOLT_SSH_TAG'"; return 1; }
+  $DRY_RUN && { info "Would export $(grep -c . <<<"$items") public SSH key(s) to $SSH_PUB_DIR"; return; }
+  install -d -m 700 "$SSH_PUB_DIR"
+  while IFS=$'\t' read -r id title _; do
+    [[ -n "$id" ]] || continue
+    name="$(db get -f file-name "$id" 2>/dev/null)" || name=""
+    key="$(db get -f public-key "$id" 2>/dev/null | cut -d' ' -f1,2)" || key=""
+    if [[ ! "$name" =~ ^[A-Za-z0-9._-]+$ || -z "$key" ]]; then
+      warn "Deadbolt SSH key '$title' ($id) lacks a file-name or public key; skipping it"
+      continue
+    fi
+    file="$SSH_PUB_DIR/$name.pub"
     wanted+=("$file")
-    if [[ ! -f "$file" || "$(<"$file")" != "$key $title" ]]; then
-      printf '%s %s\n' "$key" "$title" > "$file"
+    key="$key ${title//[^A-Za-z0-9._:-]/_}"
+    if [[ ! -f "$file" || "$(<"$file")" != "$key" ]]; then
+      printf '%s\n' "$key" > "$file"
       chmod 644 "$file"
     fi
-  done < <(jq -r '[(.fields[] | select(.label == "file name") | .value), (.fields[] | select(.id == "public_key") | .value), (.title | gsub("[^A-Za-z0-9._:-]"; "_"))] | @tsv' <<<"$items")
-  for file in "$OP_SSH_PUB_DIR"/*.pub; do
+    count=$((count + 1))
+  done <<<"$items"
+  for file in "$SSH_PUB_DIR"/*.pub; do
     [[ -e "$file" && " ${wanted[*]} " != *" $file "* ]] && rm -f -- "$file"
   done
-  ok "${#wanted[@]} public SSH key(s) from 1Password are in $OP_SSH_PUB_DIR"
+  ok "$count public SSH key(s) from Deadbolt are in $SSH_PUB_DIR"
 }
 
-# Loads every SSH key of the vault into the headless agent (run by the
-# dotctl-op-ssh-agent user service; see ensure_op_headless_agent).
-cmd_op_ssh_agent_load() {
-  local sock items="" id title dir count=0
-  sock="$(op_headless_sock)"
-  for _ in $(seq 1 50); do [[ -S "$sock" ]] && break; sleep 0.2; done
-  [[ -S "$sock" ]] || die "agent socket $sock did not appear"
-  # At boot the network may not be up yet; retry for up to ~3 minutes.
-  for _ in $(seq 1 36); do
-    items="$(op_cli item list --vault "$OP_VAULT" --categories "SSH Key" --format json 2>/dev/null)" && break
-    items=""; sleep 5
-  done
-  [[ -n "$items" ]] || die "cannot list SSH keys in 1Password"
-  # The key file name becomes the key comment shown by ssh-add -l.
-  dir="$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/dotctl-ssh-keys.XXXXXX")"
-  trap 'rm -rf -- "$dir"' RETURN
-  while IFS=$'\t' read -r id title; do
-    title="${title//\//_}"
-    if (umask 077; op_cli read "op://$OP_VAULT/$id/private key?ssh-format=openssh" > "$dir/$title") \
-      && (cd "$dir" && SSH_AUTH_SOCK="$sock" ssh-add -q "$title" 2>/dev/null); then
-      count=$((count + 1))
-    else
-      printf 'could not load SSH key %s (%s)\n' "$title" "$id" >&2
-    fi
-    rm -f -- "$dir/$title"
-  done < <(jq -r '.[] | [.id, .title] | @tsv' <<<"$items")
-  printf 'loaded %d SSH key(s) from 1Password\n' "$count"
+# hosts.conf (a Deadbolt document) may still name keys as
+# ~/.ssh/1password/<file>.pub; keep that path working as a link to
+# ~/.ssh/deadbolt while it does, and drop the link once it no longer does.
+ensure_legacy_pub_dir_link() {
+  local hosts="$HOME/.ssh/config.d/hosts.conf" file
+  $DRY_RUN && return
+  if ! grep -Fq '/.ssh/1password/' "$hosts" 2>/dev/null; then
+    [[ -L "$LEGACY_OP_PUB_DIR" ]] && rm -f -- "${LEGACY_OP_PUB_DIR:?}"
+    return 0
+  fi
+  [[ -L "$LEGACY_OP_PUB_DIR" && "$(readlink "$LEGACY_OP_PUB_DIR")" == deadbolt ]] && return 0
+  if [[ -d "$LEGACY_OP_PUB_DIR" && ! -L "$LEGACY_OP_PUB_DIR" ]]; then
+    # Only public keys exported by the old setup; anything else stays.
+    for file in "$LEGACY_OP_PUB_DIR"/* "$LEGACY_OP_PUB_DIR"/.[!.]*; do
+      [[ -e "$file" && "$file" != *.pub ]] || continue
+      warn "$LEGACY_OP_PUB_DIR holds more than exported public keys; leaving it"
+      todo "Move what you need out of $LEGACY_OP_PUB_DIR and delete it; dotctl then links it to ~/.ssh/deadbolt"
+      return 0
+    done
+    rm -f -- "${LEGACY_OP_PUB_DIR:?}"/*.pub
+    rmdir -- "${LEGACY_OP_PUB_DIR:?}"
+  fi
+  ln -sfn deadbolt "$LEGACY_OP_PUB_DIR"
+  info "Linked $LEGACY_OP_PUB_DIR to ~/.ssh/deadbolt (hosts.conf still names it)"
 }
 
-ensure_op_headless_agent() {
-  local unit="$HOME/.config/systemd/user/$OP_AGENT_UNIT" wanted agent
+# The systemd user ssh-agent at $XDG_RUNTIME_DIR/ssh-agent.socket: OpenSSH's
+# ssh-agent.socket where the system ships it (Arch, Omarchy), otherwise a
+# dotctl unit serving the same socket. Prints the unit name.
+ensure_agent_unit() {
+  local dir="$HOME/.config/systemd/user" wanted agent
+  if systemctl --user cat ssh-agent.socket >/dev/null 2>&1; then
+    systemctl --user is-enabled --quiet ssh-agent.socket 2>/dev/null || run systemctl --user enable --quiet ssh-agent.socket >&2
+    systemctl --user is-active --quiet ssh-agent.socket || run systemctl --user start ssh-agent.socket >&2
+    printf 'ssh-agent.socket\n'
+    return
+  fi
   agent="$(command -v ssh-agent)" || die "ssh-agent is missing"
-  wanted="$(printf '%s\n' '# Managed by dotctl: ssh-agent holding the 1Password "Dev Keys" SSH keys.' \
-    '[Unit]' 'Description=SSH agent with the 1Password Dev Keys (dotctl)' '' \
-    '[Service]' 'Type=simple' "EnvironmentFile=$OP_SA_ENV" \
-    'ExecStartPre=-/bin/rm -f %t/op-ssh-agent.sock' \
-    "ExecStart=$agent -D -a %t/op-ssh-agent.sock" \
-    "ExecStartPost=-$HOME/.local/bin/dotctl op-ssh-agent-load" \
-    'TimeoutStartSec=240' 'Restart=on-failure' '' '[Install]' 'WantedBy=default.target')"
-  if $DRY_RUN; then info "Would install and (re)start the $OP_AGENT_UNIT user service"; return; fi
-  if [[ ! -f "$unit" || "$(<"$unit")" != "$wanted" ]]; then
-    mkdir -p "${unit%/*}"
-    printf '%s\n' "$wanted" > "$unit"
+  wanted="$(printf '%s\n' '# Managed by dotctl: ssh-agent at $XDG_RUNTIME_DIR/ssh-agent.socket (the system ships no ssh-agent.socket).' \
+    '[Unit]' 'Description=SSH agent (dotctl)' '' \
+    '[Service]' 'Type=simple' \
+    'ExecStartPre=-/bin/rm -f %t/ssh-agent.socket' \
+    "ExecStart=$agent -D -a %t/ssh-agent.socket" \
+    'Restart=on-failure' '' '[Install]' 'WantedBy=default.target')"
+  if ! $DRY_RUN && [[ ! -f "$dir/$DOTCTL_SSH_AGENT_UNIT" || "$(<"$dir/$DOTCTL_SSH_AGENT_UNIT")" != "$wanted" ]]; then
+    mkdir -p "$dir"
+    printf '%s\n' "$wanted" > "$dir/$DOTCTL_SSH_AGENT_UNIT"
     systemctl --user daemon-reload
   fi
-  # Lingering keeps the agent running without an open session.
-  if ! loginctl show-user "$(id -un)" -p Linger 2>/dev/null | grep -q 'Linger=yes'; then
-    run sudo loginctl enable-linger "$(id -un)"
+  run systemctl --user enable --quiet --now "$DOTCTL_SSH_AGENT_UNIT" >&2
+  printf '%s\n' "$DOTCTL_SSH_AGENT_UNIT"
+}
+
+# deadbolt-ssh-agent.service waits after login (up to 15 minutes) for an
+# unlock and then loads the keys; dotctl loads them right away.
+ensure_deadbolt_ssh_agent() {
+  local dir="$HOME/.config/systemd/user" agent_unit wanted sock
+  if ! systemctl --user show-environment >/dev/null 2>&1; then
+    warn "No systemd user manager; load SSH keys by hand with deadbolt-ssh-load"
+    return
   fi
-  systemctl --user enable --quiet "$OP_AGENT_UNIT"
-  # Restart so keys added to or removed from the vault are picked up.
-  systemctl --user restart "$OP_AGENT_UNIT"
-  if SSH_AUTH_SOCK="$(op_headless_sock)" timeout 10 ssh-add -l >/dev/null 2>&1; then
-    ok "Headless SSH agent holds $(SSH_AUTH_SOCK="$(op_headless_sock)" ssh-add -l | wc -l) key(s) from 1Password"
+  agent_unit="$(ensure_agent_unit)"
+  wanted="$(printf '%s\n' '# Managed by dotctl: loads the Deadbolt "Dev Keys" SSH keys into the user ssh-agent.' \
+    '[Unit]' 'Description=Load Deadbolt SSH keys into the ssh-agent (dotctl)' \
+    "Wants=$agent_unit" "After=$agent_unit" '' \
+    '[Service]' 'Type=exec' \
+    'Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin' \
+    'Environment=DEADBOLT_SSH_AGENT=%t/ssh-agent.socket' \
+    'ExecStart=%h/.local/bin/deadbolt-ssh-load --wait 900' '' \
+    '[Install]' 'WantedBy=default.target')"
+  if $DRY_RUN; then info "Would install and enable the $DEADBOLT_AGENT_UNIT user service and load the SSH keys"; return; fi
+  if [[ ! -f "$dir/$DEADBOLT_AGENT_UNIT" || "$(<"$dir/$DEADBOLT_AGENT_UNIT")" != "$wanted" ]]; then
+    mkdir -p "$dir"
+    printf '%s\n' "$wanted" > "$dir/$DEADBOLT_AGENT_UNIT"
+    systemctl --user daemon-reload
+  fi
+  systemctl --user enable --quiet "$DEADBOLT_AGENT_UNIT"
+  sock="$(agent_socket)"
+  if DEADBOLT_SSH_AGENT="$sock" "$HOME/.local/bin/deadbolt-ssh-load"; then
+    ok "SSH agent ($sock) holds $(SSH_AUTH_SOCK="$sock" ssh-add -l | wc -l) key(s)"
+    remove_legacy_op_agent
   else
-    warn "Headless SSH agent has no keys (journalctl --user -u $OP_AGENT_UNIT)"
-    todo "Find out why the headless SSH agent has no keys:
-systemctl --user status $OP_AGENT_UNIT; journalctl --user -u $OP_AGENT_UNIT -n 20
-then: dotctl apply --only secrets"
+    warn "Could not load all Deadbolt SSH keys into $sock"
+    todo "Load the Deadbolt SSH keys into the agent: deadbolt-ssh-load"
   fi
 }
 
-# Git signs commits and tags with the "file name = git_signing_ed25519" key
+# The ssh-agent that dotctl ran for the 1Password service account.
+remove_legacy_op_agent() {
+  local unit="$HOME/.config/systemd/user/$LEGACY_OP_AGENT_UNIT"
+  [[ -f "$unit" ]] && grep -q 'Managed by dotctl' "$unit" || return 0
+  info "Removing the old $LEGACY_OP_AGENT_UNIT user service"
+  systemctl --user disable --now --quiet "$LEGACY_OP_AGENT_UNIT" 2>/dev/null || true
+  rm -f -- "${unit:?}"
+  systemctl --user daemon-reload
+}
+
+# Git signs commits and tags with the "file-name = git_signing_ed25519" key
 # through the agent (stow/ssh/.local/bin/git-ssh-sign picks the socket).
 ensure_git_signing() {
-  local pub="$OP_SSH_PUB_DIR/git_signing_ed25519.pub" email key wanted
+  local pub="$SSH_PUB_DIR/git_signing_ed25519.pub" email key wanted
   if [[ ! -f "$pub" ]]; then
-    $DRY_RUN || warn "No Git signing key in 1Password (SSH Key item with file name git_signing_ed25519); commits stay unsigned"
-    $DRY_RUN || todo "Create the Git signing key in 1Password (commits stay unsigned until then):
-op item create --category ssh --vault \"$OP_VAULT\" --title \"SSH - Git signing\" \"file name[text]=git_signing_ed25519\"
+    $DRY_RUN || warn "No Git signing key in Deadbolt (SSH item tagged '$DEADBOLT_SSH_TAG' with file-name git_signing_ed25519); commits stay unsigned"
+    $DRY_RUN || todo "Add the Git signing key to Deadbolt (commits stay unsigned until then):
+deadbolt new ssh private-key=- file-name=git_signing_ed25519 --name \"SSH: Git signing\" -t \"$DEADBOLT_SSH_TAG\" -t dotctl -t ssh < <key file>
 then: dotctl apply --only secrets"
     return
   fi
   email="$(git config --global user.email || true)"
   key="$(cut -d' ' -f1,2 "$pub")"
-  wanted="$(printf '%s\n' '# Managed by dotctl from 1Password; included by ~/.config/git/config.' \
+  wanted="$(printf '%s\n' '# Managed by dotctl from Deadbolt; included by ~/.config/git/config.' \
     '[gpg]' '	format = ssh' '[gpg "ssh"]' "	program = $HOME/.local/bin/git-ssh-sign" \
-    "	allowedSignersFile = $OP_GIT_ALLOWED_SIGNERS" '[user]' "	signingkey = $pub" \
+    "	allowedSignersFile = $GIT_ALLOWED_SIGNERS" '[user]' "	signingkey = $pub" \
     '[commit]' '	gpgsign = true' '[tag]' '	gpgsign = true')"
   if $DRY_RUN; then info "Would enable SSH commit signing with $pub"; return; fi
-  [[ -f "$OP_GIT_SIGNING_CONFIG" && "$(<"$OP_GIT_SIGNING_CONFIG")" == "$wanted" ]] || printf '%s\n' "$wanted" > "$OP_GIT_SIGNING_CONFIG"
-  printf '%s namespaces="git" %s\n' "$email" "$key" > "$OP_GIT_ALLOWED_SIGNERS"
-  ok "Git signs commits and tags with the 1Password key"
+  [[ -f "$GIT_SIGNING_CONFIG" && "$(<"$GIT_SIGNING_CONFIG")" == "$wanted" ]] || printf '%s\n' "$wanted" > "$GIT_SIGNING_CONFIG"
+  printf '%s namespaces="git" %s\n' "$email" "$key" > "$GIT_ALLOWED_SIGNERS"
+  ok "Git signs commits and tags with the Deadbolt key"
   # GitHub shows commits as verified once the key is registered for signing.
   # The list of signing keys is public; only adding one needs the gh scope.
   local login registered
@@ -2371,7 +2340,7 @@ then: dotctl apply --only secrets"
   if [[ -n "$login" ]] && registered="$(gh api "users/$login/ssh_signing_keys" --paginate --jq '.[].key' 2>/dev/null)" \
     && grep -Fxq "$key" <<<"$registered"; then
     ok "Git signing key is registered on GitHub"
-  elif run gh ssh-key add "$pub" --type signing --title "1Password: Git signing" 2>/dev/null; then
+  elif run gh ssh-key add "$pub" --type signing --title "Deadbolt: Git signing" 2>/dev/null; then
     ok "Registered the Git signing key on GitHub"
   else
     warn "Cannot register the Git signing key on GitHub; grant access once with: gh auth refresh -h github.com -s admin:ssh_signing_key"
@@ -2381,95 +2350,68 @@ then: dotctl apply --only secrets"
   fi
 }
 
-onepassword_layer() {
-  local mode
-  mode="$(op_mode)"
-  info "1Password ($mode)"
-  if [[ "$mode" == none ]]; then
-    info "Skipping: use the Windows 1Password app (op.exe, its SSH agent) on this machine"
-    return
+legacy_onepassword_hint() {
+  if command -v op >/dev/null 2>&1 || command -v 1password >/dev/null 2>&1 || [[ -d "$HOME/.config/op" ]]; then
+    todo "dotctl no longer uses 1Password; remove it by hand (README: Removing 1Password)"
   fi
-  if ! op_real >/dev/null; then
-    $DRY_RUN && return
-    warn "op is missing; skipping 1Password"
-    todo "Install the 1Password CLI, then set up 1Password:
-dotctl apply --only system
-dotctl apply --only secrets"
-    return
-  fi
-  need jq
-  case "$mode" in
-    desktop) ensure_onepassword_app || { warn "Skipping 1Password until the app is set up"; return; } ;;
-    headless) ensure_op_service_account || return 0 ;;
-  esac
-  if ! op_cli vault get "$OP_VAULT" >/dev/null 2>&1; then
-    warn "Cannot read the 1Password vault '$OP_VAULT' (signed in, and authorized the CLI?); skipping"
-    if [[ "$mode" == desktop ]]; then
-      todo "Sign in to the 1Password app (account with the vault '$OP_VAULT') and approve the CLI request
-then: dotctl apply --only secrets"
-    else
-      todo "The service account in $OP_SA_ENV cannot read the vault '$OP_VAULT': delete that file and add a valid token
-rm $OP_SA_ENV
-dotctl apply --only secrets"
-    fi
-    return
-  fi
-  if [[ -f "$OP_SA_ENV" ]] && ! $DRY_RUN; then
-    local vaults
-    if vaults="$(op_cli vault list --format json | jq -r '.[] | [.id, (.name | ascii_downcase)] | @tsv')"; then
-      (umask 077; printf '%s\n' "$vaults" > "$OP_SA_VAULTS")
-    fi
-  fi
-  op_export_public_keys || return 0
-  op_sync_files
-  if [[ "$mode" == headless ]]; then
-    ensure_op_headless_agent
-    ensure_op_personal_account
-  fi
-  ensure_git_signing
 }
 
-doctor_onepassword() {
-  local p="$1" mode
-  if [[ "$p" == windows ]]; then check_cmd op; return; fi
-  op_real >/dev/null && check_ok "1Password CLI is installed: $(op_real)" \
-    || check_fail "1Password CLI is missing (run: dotctl apply --only system)"
-  mode="$(op_mode)"
+secrets_layer() {
+  info "Secrets (Deadbolt)"
+  if is_wsl || [[ "$(platform)" == nixos ]]; then
+    info "Skipping: dotctl does not set up Deadbolt on $(platform) (README: Deadbolt)"
+    return
+  fi
+  deadbolt_ready || return 0
+  export_public_keys || return 0
+  sync_documents
+  ensure_legacy_pub_dir_link
+  ensure_deadbolt_ssh_agent
+  ensure_git_signing
+  legacy_onepassword_hint
+}
+
+doctor_deadbolt() {
+  local p="$1" rc=0 sock items id rel missing_files=()
+  case "$p" in windows|nixos|nixos-wsl|ubuntu-wsl) return ;; esac
   if [[ " $(stow_packages | tr '\n' ' ') " == *" ssh "* ]]; then
     ssh_config_has_include && check_ok "$HOME/.ssh/config includes the managed SSH snippets" \
       || check_fail "$HOME/.ssh/config does not include config.d/*.conf (run: dotctl stow)"
+    if [[ -e "$HOME/.ssh/config.d/1password.conf" || -L "$HOME/.ssh/config.d/1password.conf" ]]; then
+      check_fail "stale $HOME/.ssh/config.d/1password.conf (run: dotctl stow)"
+    fi
   fi
-  case "$mode" in
-    desktop)
-      [[ -g "$(op_real)" ]] && check_ok "op is setgid for the 1Password app integration" \
-        || check_fail "op is not setgid onepassword-cli; the 1Password app integration will not work"
-      local missing
-      missing="$(op_missing_settings)"
-      [[ -z "$missing" ]] && check_ok "1Password app settings are enabled" \
-        || check_fail "1Password settings missing: ${missing//$'\n'/; }"
-      [[ -S "$OP_DESKTOP_SOCK" ]] && check_ok "1Password SSH agent is running" \
-        || check_fail "1Password SSH agent is not running (start the app)"
-      ;;
-    headless)
-      [[ -f "$OP_SA_ENV" ]] && check_ok "1Password service account is configured" \
-        || check_fail "no 1Password service account (run: dotctl apply --only secrets)"
-      op_personal_account_added && check_ok "personal 1Password account is added (full op access)" \
-        || check_fail "personal 1Password account is missing: op account add --address $OP_ACCOUNT_ADDRESS"
-      if SSH_AUTH_SOCK="$(op_headless_sock)" timeout 10 ssh-add -l >/dev/null 2>&1; then
-        check_ok "headless SSH agent holds the 1Password keys"
-      else
-        check_fail "headless SSH agent has no keys (systemctl --user status $OP_AGENT_UNIT)"
-      fi
-      ;;
-    none) return ;;
+  if ! deadbolt_bin >/dev/null; then
+    check_fail "Deadbolt is missing (run: dotctl apply --only system)"
+    return
+  fi
+  check_ok "Deadbolt is installed: $(deadbolt_bin)"
+  db ls --type ssh --tag "$DEADBOLT_SSH_TAG" >/dev/null 2>&1 || rc=$?
+  case "$rc" in
+    0) check_ok "Deadbolt is unlocked" ;;
+    3) warn "Deadbolt is locked; skipping its checks (deadbolt unlock)"; return ;;
+    *) check_fail "Deadbolt has no vault on this device or is unreachable (deadbolt join <code>)"; return ;;
   esac
-  compgen -G "$OP_SSH_PUB_DIR/*.pub" >/dev/null && check_ok "public SSH keys are exported to $OP_SSH_PUB_DIR" \
-    || check_fail "no public SSH keys in $OP_SSH_PUB_DIR (run: dotctl apply --only secrets)"
-  local line missing_files=()
-  while IFS= read -r line; do [[ -f "$HOME/${line%%|*}" ]] || missing_files+=("~/${line%%|*}"); done < <(load_list "$OP_FILES")
-  ((${#missing_files[@]} == 0)) && check_ok "files from 1Password are in place" \
-    || check_fail "missing files from 1Password: ${missing_files[*]}"
-  [[ -f "$OP_GIT_SIGNING_CONFIG" ]] && check_ok "Git commit signing is configured" \
+  sock="$(agent_socket)"
+  if SSH_AUTH_SOCK="$sock" timeout 10 ssh-add -l >/dev/null 2>&1; then
+    check_ok "SSH agent ($sock) holds $(SSH_AUTH_SOCK="$sock" ssh-add -l | wc -l) key(s)"
+  else
+    check_fail "SSH agent ($sock) has no keys (run: deadbolt-ssh-load)"
+  fi
+  systemctl --user is-enabled --quiet "$DEADBOLT_AGENT_UNIT" 2>/dev/null && check_ok "$DEADBOLT_AGENT_UNIT is enabled" \
+    || check_fail "$DEADBOLT_AGENT_UNIT is not enabled (run: dotctl apply --only secrets)"
+  compgen -G "$SSH_PUB_DIR/*.pub" >/dev/null && check_ok "public SSH keys are exported to $SSH_PUB_DIR" \
+    || check_fail "no public SSH keys in $SSH_PUB_DIR (run: dotctl apply --only secrets)"
+  if items="$(db ls --type document --tag "$DEADBOLT_DOC_TAG" 2>/dev/null)"; then
+    while IFS=$'\t' read -r id _; do
+      [[ -n "$id" ]] || continue
+      rel="$(db get -f dotctl-path "$id" 2>/dev/null)" || continue
+      [[ -f "$HOME/${rel#./}" ]] || missing_files+=("~/${rel#./}")
+    done <<<"$items"
+    ((${#missing_files[@]} == 0)) && check_ok "files from Deadbolt are in place" \
+      || check_fail "missing files from Deadbolt: ${missing_files[*]}"
+  fi
+  [[ -f "$GIT_SIGNING_CONFIG" ]] && check_ok "Git commit signing is configured" \
     || warn "Git commit signing is not configured"
 }
 
@@ -2483,7 +2425,7 @@ apply_layers() {
   if [[ -z "$only" || "$only" == dotfiles ]]; then dotfiles_layer; fi
   if [[ -z "$only" || "$only" == tools ]]; then tools_layer "$mode"; fi
   if [[ -z "$only" || "$only" == integrations ]]; then sync_integrations; fi
-  if [[ -z "$only" || "$only" == secrets ]] && [[ "$(platform)" != windows ]]; then onepassword_layer; fi
+  if [[ -z "$only" || "$only" == secrets ]] && [[ "$(platform)" != windows ]]; then secrets_layer; fi
 }
 
 cmd_init() {
@@ -2552,7 +2494,7 @@ cmd_update() {
   tools_layer update
   run mise upgrade --cd "$(mise_workdir)"
   sync_integrations
-  if [[ "$(platform)" != windows ]]; then onepassword_layer; fi
+  if [[ "$(platform)" != windows ]]; then secrets_layer; fi
   cmd_doctor
 }
 
@@ -2735,7 +2677,7 @@ EOF
   if [[ "$p" != windows ]]; then
     grep -Fqx '# Managed by dotctl: mise activation' "$HOME/.bashrc" 2>/dev/null && check_ok "Bash activates mise" || check_fail "Bash does not activate mise ($HOME/.bashrc)"
   fi
-  [[ "$p" != unsupported ]] && doctor_onepassword "$p"
+  [[ "$p" != unsupported ]] && doctor_deadbolt "$p"
   if [[ "$p" != windows ]] && command -v git >/dev/null 2>&1; then
     doctor_git_identities
   fi
@@ -2922,8 +2864,6 @@ case "$command_name" in
   link) cmd_link "$@" ;;
   # Internal: run by the dotctl-disk-cleanup user service.
   disk-cleanup) cmd_disk_cleanup ;;
-  # Internal: run by the dotctl-op-ssh-agent user service.
-  op-ssh-agent-load) cmd_op_ssh_agent_load ;;
   help) usage ;;
   version) printf 'dotctl %s\n' "$VERSION" ;;
   *) die "unknown command: $command_name (run 'dotctl help')" ;;

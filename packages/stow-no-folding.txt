@@ -11,4 +11,3 @@ ios-sim
 opencode
 pi
 ssh
-1password
