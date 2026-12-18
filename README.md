@@ -314,7 +314,8 @@ manager before); install Deadbolt there yourself if you need it, the secrets
 layer skips them.
 
 **Dotfiles.** `stow/ssh` links `~/.ssh/config.d/deadbolt.conf` (ssh uses the
-systemd user agent at `$XDG_RUNTIME_DIR/ssh-agent.socket` whenever it exists),
+systemd user agent at `$XDG_RUNTIME_DIR/ssh-agent.socket` while it holds keys,
+otherwise `SSH_AUTH_SOCK`, e.g. an agent forwarded with `ssh -A`),
 `~/.local/bin/deadbolt-ssh-load` and `~/.local/bin/git-ssh-sign`. dotctl
 prepends `Include config.d/*.conf` to the otherwise unmanaged `~/.ssh/config`
 (backup: `config.dotctl-backup.<time>`).
@@ -324,14 +325,13 @@ joined a vault, the layer is skipped with a one-line hint (`deadbolt unlock`,
 `deadbolt join`) and the rest of the run goes on. Otherwise dotctl:
 
 1. exports the public key of every Dev Keys SSH item to
-   `~/.ssh/deadbolt/<file-name>.pub`. While `hosts.conf` still names keys as
-   `~/.ssh/1password/<file>.pub`, `~/.ssh/1password` is a link to
-   `~/.ssh/deadbolt` (replacing the old directory of exported public keys);
-   the link goes away once `hosts.conf` no longer uses that path;
+   `~/.ssh/deadbolt/<file-name>.pub`, which `hosts.conf` names in
+   `IdentityFile`;
 2. writes every `dotctl` document to `$HOME/<dotctl-path>` (mode 600),
    including `~/.ssh/config.d/hosts.conf` and the iOS/Android signing files.
    Unchanged files are left alone; a file changed locally since the last sync
-   is kept with a warning, never overwritten;
+   (by Deadbolt or, before, by 1Password) is kept with a warning, never
+   overwritten;
 3. enables the systemd user ssh-agent (OpenSSH's `ssh-agent.socket`, or the
    dotctl unit `dotctl-ssh-agent.service` serving the same socket where the
    system ships none) and the user service `deadbolt-ssh-agent.service`. After
@@ -339,7 +339,10 @@ joined a vault, the layer is skipped with a one-line hint (`deadbolt unlock`,
    Dev Keys key into the agent (`deadbolt get -f private-key <id> | ssh-add -`;
    private keys never touch the disk, keys already loaded are skipped). dotctl
    loads them right away too. After a later `deadbolt unlock`, run
-   `deadbolt-ssh-load`;
+   `deadbolt-ssh-load`. When the system ships `ssh-agent.socket`, dotctl
+   disables its own unit. If an ssh-agent not run by systemd already serves
+   the socket path, dotctl leaves it running, loads the keys into it, and
+   lists stopping it under *Still to do by hand*;
 4. enables SSH signing of commits and tags with the key whose `file-name` is
    `git_signing_ed25519` (`~/.config/git/signing`, included by the Git config;
    disabled for work repositories), signing through the agent, and registers
@@ -385,8 +388,9 @@ exported public keys, the files from Deadbolt, and Git signing.
 dotctl no longer installs or configures 1Password, and never reinstalls it. On
 its next run it removes its own leftovers: the links into the deleted
 `stow/1password` (`~/.local/bin/op`, `~/.config/1Password/ssh/agent.toml`) and
-`~/.ssh/config.d/1password.conf`, and, once the Deadbolt keys are in the
-agent, the user service `dotctl-op-ssh-agent`. The rest is manual, once
+`~/.ssh/config.d/1password.conf`, the public keys exported to
+`~/.ssh/1password` (once `hosts.conf` no longer names them), and, once the
+Deadbolt keys are in the agent, the user service `dotctl-op-ssh-agent`. The rest is manual, once
 Deadbolt works (`dotctl doctor`):
 
 ```sh
@@ -399,7 +403,7 @@ sudo rm -f /etc/apt/sources.list.d/dotctl-1password.sources /etc/apt/keyrings/1p
 systemctl --user disable --now dotctl-op-ssh-agent
 rm -f ~/.config/systemd/user/dotctl-op-ssh-agent.service
 # everywhere: CLI config and service account token, app socket, autostart
-rm -rf ~/.config/op ~/.1password ~/.local/state/dotctl/1password
+rm -rf ~/.config/op ~/.1password ~/.local/state/dotctl/1password ~/.ssh/1password
 rm -f ~/.config/autostart/1password.desktop
 ```
 

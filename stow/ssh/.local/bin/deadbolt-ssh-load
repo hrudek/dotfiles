@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Managed by dotctl (stow/ssh). Loads every Deadbolt SSH key tagged "Dev Keys"
 # into the systemd user ssh-agent ($XDG_RUNTIME_DIR/ssh-agent.socket, which
-# ~/.ssh/config.d/deadbolt.conf points ssh at), or into DEADBOLT_SSH_AGENT, or
-# without either into SSH_AUTH_SOCK. Private keys go from deadbolt to ssh-add
+# ~/.ssh/config.d/deadbolt.conf points ssh at while it holds keys), or into
+# DEADBOLT_SSH_AGENT, or without either into SSH_AUTH_SOCK. Private keys go from deadbolt to ssh-add
 # through a pipe, never to disk; keys the agent already holds are skipped.
 # deadbolt-ssh-agent.service runs it at login with --wait; run it by hand
 # after `deadbolt unlock`.

@@ -2043,6 +2043,8 @@ GIT_ALLOWED_SIGNERS="$HOME/.config/git/allowed_signers"
 # Left behind by the 1Password setup that Deadbolt replaced (removed on apply).
 LEGACY_OP_PUB_DIR="$HOME/.ssh/1password"
 LEGACY_OP_AGENT_UNIT=dotctl-op-ssh-agent.service
+# What the 1Password sync last wrote, so files unchanged since then update.
+LEGACY_OP_STATE_DIR="$HOME/.local/state/dotctl/1password"
 
 deadbolt_bin() {
   command -v deadbolt 2>/dev/null && return 0
@@ -2120,8 +2122,9 @@ dotctl apply --only secrets"
 # file changed locally since the last sync is kept (with a warning) instead of
 # being overwritten.
 sync_document() {
-  local id="$1" target="$2" title="$3" state dir tmp remote local_sum last=""
+  local id="$1" target="$2" title="$3" state legacy_state dir tmp remote local_sum last=""
   state="$SECRETS_STATE_DIR/$(printf '%s' "$target" | sha256sum | cut -c1-16)"
+  legacy_state="$LEGACY_OP_STATE_DIR/${state##*/}"
   if $DRY_RUN; then info "Would write $target from Deadbolt '$title'"; return; fi
   install -d -m 700 "$SECRETS_STATE_DIR"
   dir="$(mktemp -d "$SECRETS_STATE_DIR/download.XXXXXX")"
@@ -2135,7 +2138,9 @@ sync_document() {
   remote="$(sha256sum < "$tmp" | cut -d' ' -f1)"
   if [[ -f "$target" ]]; then
     local_sum="$(sha256sum < "$target" | cut -d' ' -f1)"
-    [[ -f "$state" ]] && last="$(<"$state")"
+    if [[ -f "$state" ]]; then last="$(<"$state")"
+    elif [[ -f "$legacy_state" ]]; then last="$(<"$legacy_state")"
+    fi
     if [[ "$local_sum" == "$remote" ]]; then
       rm -rf -- "${dir:?}"; printf '%s\n' "$remote" > "$state"
       return
@@ -2215,71 +2220,84 @@ export_public_keys() {
   ok "$count public SSH key(s) from Deadbolt are in $SSH_PUB_DIR"
 }
 
-# hosts.conf (a Deadbolt document) may still name keys as
-# ~/.ssh/1password/<file>.pub; keep that path working as a link to
-# ~/.ssh/deadbolt while it does, and drop the link once it no longer does.
-ensure_legacy_pub_dir_link() {
+# The public keys the 1Password setup exported to ~/.ssh/1password, once
+# hosts.conf no longer names them.
+remove_legacy_pub_dir() {
   local hosts="$HOME/.ssh/config.d/hosts.conf" file
-  $DRY_RUN && return
-  if ! grep -Fq '/.ssh/1password/' "$hosts" 2>/dev/null; then
-    [[ -L "$LEGACY_OP_PUB_DIR" ]] && rm -f -- "${LEGACY_OP_PUB_DIR:?}"
+  [[ -e "$LEGACY_OP_PUB_DIR" || -L "$LEGACY_OP_PUB_DIR" ]] || return 0
+  if grep -Fq '/.ssh/1password/' "$hosts" 2>/dev/null; then
+    warn "$hosts still names keys in $LEGACY_OP_PUB_DIR; keeping it"
+    todo "Point IdentityFile in hosts.conf at ~/.ssh/deadbolt/<file-name>.pub and upload it:
+deadbolt set \"SSH - hosts.conf\" file=$hosts"
     return 0
   fi
-  [[ -L "$LEGACY_OP_PUB_DIR" && "$(readlink "$LEGACY_OP_PUB_DIR")" == deadbolt ]] && return 0
-  if [[ -d "$LEGACY_OP_PUB_DIR" && ! -L "$LEGACY_OP_PUB_DIR" ]]; then
-    # Only public keys exported by the old setup; anything else stays.
+  if [[ ! -L "$LEGACY_OP_PUB_DIR" ]]; then
     for file in "$LEGACY_OP_PUB_DIR"/* "$LEGACY_OP_PUB_DIR"/.[!.]*; do
       [[ -e "$file" && "$file" != *.pub ]] || continue
       warn "$LEGACY_OP_PUB_DIR holds more than exported public keys; leaving it"
-      todo "Move what you need out of $LEGACY_OP_PUB_DIR and delete it; dotctl then links it to ~/.ssh/deadbolt"
       return 0
     done
-    rm -f -- "${LEGACY_OP_PUB_DIR:?}"/*.pub
-    rmdir -- "${LEGACY_OP_PUB_DIR:?}"
   fi
-  ln -sfn deadbolt "$LEGACY_OP_PUB_DIR"
-  info "Linked $LEGACY_OP_PUB_DIR to ~/.ssh/deadbolt (hosts.conf still names it)"
+  info "Removing $LEGACY_OP_PUB_DIR (public keys exported for 1Password)"
+  run rm -rf -- "${LEGACY_OP_PUB_DIR:?}"
 }
 
 # The systemd user ssh-agent at $XDG_RUNTIME_DIR/ssh-agent.socket: OpenSSH's
 # ssh-agent.socket where the system ships it (Arch, Omarchy), otherwise a
-# dotctl unit serving the same socket. Prints the unit name.
+# dotctl unit serving the same socket. Sets AGENT_UNIT.
 ensure_agent_unit() {
-  local dir="$HOME/.config/systemd/user" wanted agent
+  local dir="$HOME/.config/systemd/user" wanted agent sock unit
+  sock="$(agent_socket)"
   if systemctl --user cat ssh-agent.socket >/dev/null 2>&1; then
-    systemctl --user is-enabled --quiet ssh-agent.socket 2>/dev/null || run systemctl --user enable --quiet ssh-agent.socket >&2
-    systemctl --user is-active --quiet ssh-agent.socket || run systemctl --user start ssh-agent.socket >&2
-    printf 'ssh-agent.socket\n'
-    return
+    unit=ssh-agent.socket
+    if [[ -f "$dir/$DOTCTL_SSH_AGENT_UNIT" ]]; then
+      info "Replacing $DOTCTL_SSH_AGENT_UNIT with the system's ssh-agent.socket"
+      run systemctl --user disable --now --quiet "$DOTCTL_SSH_AGENT_UNIT"
+      run rm -f -- "${dir:?}/$DOTCTL_SSH_AGENT_UNIT"
+      run systemctl --user daemon-reload
+    fi
+  else
+    unit="$DOTCTL_SSH_AGENT_UNIT"
+    agent="$(command -v ssh-agent)" || die "ssh-agent is missing"
+    wanted="$(printf '%s\n' '# Managed by dotctl: ssh-agent at $XDG_RUNTIME_DIR/ssh-agent.socket (the system ships no ssh-agent.socket).' \
+      '[Unit]' 'Description=SSH agent (dotctl)' '' \
+      '[Service]' 'Type=simple' \
+      'ExecStartPre=-/bin/rm -f %t/ssh-agent.socket' \
+      "ExecStart=$agent -D -a %t/ssh-agent.socket" \
+      'Restart=on-failure' '' '[Install]' 'WantedBy=default.target')"
+    if ! $DRY_RUN && [[ ! -f "$dir/$unit" || "$(<"$dir/$unit")" != "$wanted" ]]; then
+      mkdir -p "$dir"
+      printf '%s\n' "$wanted" > "$dir/$unit"
+      systemctl --user daemon-reload
+    fi
   fi
-  agent="$(command -v ssh-agent)" || die "ssh-agent is missing"
-  wanted="$(printf '%s\n' '# Managed by dotctl: ssh-agent at $XDG_RUNTIME_DIR/ssh-agent.socket (the system ships no ssh-agent.socket).' \
-    '[Unit]' 'Description=SSH agent (dotctl)' '' \
-    '[Service]' 'Type=simple' \
-    'ExecStartPre=-/bin/rm -f %t/ssh-agent.socket' \
-    "ExecStart=$agent -D -a %t/ssh-agent.socket" \
-    'Restart=on-failure' '' '[Install]' 'WantedBy=default.target')"
-  if ! $DRY_RUN && [[ ! -f "$dir/$DOTCTL_SSH_AGENT_UNIT" || "$(<"$dir/$DOTCTL_SSH_AGENT_UNIT")" != "$wanted" ]]; then
-    mkdir -p "$dir"
-    printf '%s\n' "$wanted" > "$dir/$DOTCTL_SSH_AGENT_UNIT"
-    systemctl --user daemon-reload
+  systemctl --user is-enabled --quiet "$unit" 2>/dev/null || run systemctl --user enable --quiet "$unit"
+  if ! systemctl --user is-active --quiet "$unit"; then
+    # Another ssh-agent (started by hand or a login script) may own the
+    # socket path; systemd would take it over, so leave it and say so.
+    if [[ -S "$sock" ]]; then
+      warn "An ssh-agent not run by systemd serves $sock; dotctl loads the keys into it"
+      todo "Stop the ssh-agent that is not run by systemd (pid $(pgrep -u "$(id -u)" -d ' ' -f "ssh-agent.*$sock" || printf '?')) and remove what starts it, so $unit serves $sock:
+kill <pid> && systemctl --user start $unit && deadbolt-ssh-load"
+    else
+      run systemctl --user start "$unit"
+    fi
   fi
-  run systemctl --user enable --quiet --now "$DOTCTL_SSH_AGENT_UNIT" >&2
-  printf '%s\n' "$DOTCTL_SSH_AGENT_UNIT"
+  AGENT_UNIT="$unit"
 }
 
 # deadbolt-ssh-agent.service waits after login (up to 15 minutes) for an
 # unlock and then loads the keys; dotctl loads them right away.
 ensure_deadbolt_ssh_agent() {
-  local dir="$HOME/.config/systemd/user" agent_unit wanted sock
+  local dir="$HOME/.config/systemd/user" wanted sock
   if ! systemctl --user show-environment >/dev/null 2>&1; then
     warn "No systemd user manager; load SSH keys by hand with deadbolt-ssh-load"
     return
   fi
-  agent_unit="$(ensure_agent_unit)"
+  ensure_agent_unit
   wanted="$(printf '%s\n' '# Managed by dotctl: loads the Deadbolt "Dev Keys" SSH keys into the user ssh-agent.' \
     '[Unit]' 'Description=Load Deadbolt SSH keys into the ssh-agent (dotctl)' \
-    "Wants=$agent_unit" "After=$agent_unit" '' \
+    "Wants=$AGENT_UNIT" "After=$AGENT_UNIT" '' \
     '[Service]' 'Type=exec' \
     'Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin' \
     'Environment=DEADBOLT_SSH_AGENT=%t/ssh-agent.socket' \
@@ -2330,6 +2348,7 @@ then: dotctl apply --only secrets"
     "	allowedSignersFile = $GIT_ALLOWED_SIGNERS" '[user]' "	signingkey = $pub" \
     '[commit]' '	gpgsign = true' '[tag]' '	gpgsign = true')"
   if $DRY_RUN; then info "Would enable SSH commit signing with $pub"; return; fi
+  mkdir -p "${GIT_SIGNING_CONFIG%/*}"
   [[ -f "$GIT_SIGNING_CONFIG" && "$(<"$GIT_SIGNING_CONFIG")" == "$wanted" ]] || printf '%s\n' "$wanted" > "$GIT_SIGNING_CONFIG"
   printf '%s namespaces="git" %s\n' "$email" "$key" > "$GIT_ALLOWED_SIGNERS"
   ok "Git signs commits and tags with the Deadbolt key"
@@ -2365,7 +2384,7 @@ secrets_layer() {
   deadbolt_ready || return 0
   export_public_keys || return 0
   sync_documents
-  ensure_legacy_pub_dir_link
+  remove_legacy_pub_dir
   ensure_deadbolt_ssh_agent
   ensure_git_signing
   legacy_onepassword_hint
