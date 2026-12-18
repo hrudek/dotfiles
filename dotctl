@@ -2036,7 +2036,7 @@ DEADBOLT_CHANNEL="${DEADBOLT_CHANNEL:-dev}"
 SSH_PUB_DIR="$HOME/.ssh/deadbolt"
 SECRETS_STATE_DIR="$HOME/.local/state/dotctl/deadbolt"
 DEADBOLT_AGENT_UNIT=deadbolt-ssh-agent.service
-# Fallback agent where the system ships no ssh-agent.socket user unit.
+# Fallback agent where no system ssh-agent.socket listens at $XDG_RUNTIME_DIR/ssh-agent.socket.
 DOTCTL_SSH_AGENT_UNIT=dotctl-ssh-agent.service
 GIT_SIGNING_CONFIG="$HOME/.config/git/signing"
 GIT_ALLOWED_SIGNERS="$HOME/.config/git/allowed_signers"
@@ -2249,7 +2249,7 @@ deadbolt set \"SSH - hosts.conf\" file=$hosts"
 ensure_agent_unit() {
   local dir="$HOME/.config/systemd/user" wanted agent sock unit
   sock="$(agent_socket)"
-  if [[ " $(systemctl --user show -p Listen --value ssh-agent.socket 2>/dev/null) " == *" $sock (Stream) "* ]]; then
+  if systemctl --user show -p Listen --value ssh-agent.socket 2>/dev/null | grep -qxF "$sock (Stream)"; then
     unit=ssh-agent.socket
     if [[ -f "$dir/$DOTCTL_SSH_AGENT_UNIT" ]]; then
       info "Replacing $DOTCTL_SSH_AGENT_UNIT with the system's ssh-agent.socket"
@@ -2260,7 +2260,7 @@ ensure_agent_unit() {
   else
     unit="$DOTCTL_SSH_AGENT_UNIT"
     agent="$(command -v ssh-agent)" || die "ssh-agent is missing"
-    wanted="$(printf '%s\n' '# Managed by dotctl: ssh-agent at $XDG_RUNTIME_DIR/ssh-agent.socket (the system ships no ssh-agent.socket).' \
+    wanted="$(printf '%s\n' '# Managed by dotctl: ssh-agent at $XDG_RUNTIME_DIR/ssh-agent.socket (no system ssh-agent.socket listens there).' \
       '[Unit]' 'Description=SSH agent (dotctl)' '' \
       '[Service]' 'Type=simple' \
       'ExecStartPre=-/bin/rm -f %t/ssh-agent.socket' \
@@ -2324,11 +2324,13 @@ ensure_deadbolt_ssh_agent() {
 # The ssh-agent that dotctl ran for the 1Password service account.
 remove_legacy_op_agent() {
   local unit="$HOME/.config/systemd/user/$LEGACY_OP_AGENT_UNIT"
-  [[ -f "$unit" ]] && grep -q 'Managed by dotctl' "$unit" || return 0
-  info "Removing the old $LEGACY_OP_AGENT_UNIT user service"
-  systemctl --user disable --now --quiet "$LEGACY_OP_AGENT_UNIT" 2>/dev/null || true
-  rm -f -- "${unit:?}"
-  systemctl --user daemon-reload
+  if [[ -f "$unit" ]] && grep -q 'Managed by dotctl' "$unit"; then
+    info "Removing the old $LEGACY_OP_AGENT_UNIT user service"
+    systemctl --user disable --now --quiet "$LEGACY_OP_AGENT_UNIT" 2>/dev/null || true
+    rm -f -- "${unit:?}"
+    systemctl --user daemon-reload
+  fi
+  systemctl --user reset-failed "$LEGACY_OP_AGENT_UNIT" 2>/dev/null || true
 }
 
 # Git signs commits and tags with the "file-name = git_signing_ed25519" key
