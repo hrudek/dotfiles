@@ -2249,7 +2249,7 @@ deadbolt set \"SSH - hosts.conf\" file=$hosts"
 ensure_agent_unit() {
   local dir="$HOME/.config/systemd/user" wanted agent sock unit
   sock="$(agent_socket)"
-  if systemctl --user show -p Listen --value ssh-agent.socket 2>/dev/null | grep -qxF "$sock (Stream)"; then
+  if grep -qxF "$sock (Stream)" <<<"$(systemctl --user show -p Listen --value ssh-agent.socket 2>/dev/null)"; then
     unit=ssh-agent.socket
     if [[ -f "$dir/$DOTCTL_SSH_AGENT_UNIT" ]]; then
       info "Replacing $DOTCTL_SSH_AGENT_UNIT with the system's ssh-agent.socket"
