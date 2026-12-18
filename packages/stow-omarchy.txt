@@ -1,5 +1,4 @@
 # Development dotfiles only. Omarchy continues to own the Wayland desktop.
-1password
 agents
 claude
 doom

@@ -1,10 +1,8 @@
 #!/bin/sh
-# Managed by dotctl (stow/ssh). Git's gpg.ssh.program: sign with the agent
-# that holds the 1Password keys, in the order of ~/.ssh/config.d/1password.conf.
-if [ -S "$HOME/.1password/agent.sock" ]; then
-  SSH_AUTH_SOCK="$HOME/.1password/agent.sock"
-elif [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -S "$XDG_RUNTIME_DIR/op-ssh-agent.sock" ]; then
-  SSH_AUTH_SOCK="$XDG_RUNTIME_DIR/op-ssh-agent.sock"
+# Managed by dotctl (stow/ssh). Git's gpg.ssh.program: sign with the agent that
+# holds the Deadbolt keys, chosen like ~/.ssh/config.d/deadbolt.conf does.
+if [ -n "${XDG_RUNTIME_DIR:-}" ] && SSH_AUTH_SOCK="$XDG_RUNTIME_DIR/ssh-agent.socket" ssh-add -l >/dev/null 2>&1; then
+  SSH_AUTH_SOCK="$XDG_RUNTIME_DIR/ssh-agent.socket"
+  export SSH_AUTH_SOCK
 fi
-export SSH_AUTH_SOCK
 exec ssh-keygen "$@"

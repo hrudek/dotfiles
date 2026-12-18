@@ -22,8 +22,8 @@
 	name = hrudek
 	email = dev@beary.cloud
 
-# SSH commit/tag signing with the 1Password key. dotctl writes this file only
-# on machines that can reach the key (see README, 1Password); Git ignores a
+# SSH commit/tag signing with the Deadbolt key. dotctl writes this file only
+# on machines that can reach the key (see README, Deadbolt); Git ignores a
 # missing include.
 [include]
 	path = ~/.config/git/signing

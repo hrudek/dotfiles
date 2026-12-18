@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Managed by dotctl (stow/ssh). Loads every Deadbolt SSH key tagged "Dev Keys"
+# into the systemd user ssh-agent ($XDG_RUNTIME_DIR/ssh-agent.socket, which
+# ~/.ssh/config.d/deadbolt.conf points ssh at while it holds keys), or into
+# DEADBOLT_SSH_AGENT, or without either into SSH_AUTH_SOCK. Private keys go from deadbolt to ssh-add
+# through a pipe, never to disk; keys the agent already holds are skipped.
+# deadbolt-ssh-agent.service runs it at login with --wait; run it by hand
+# after `deadbolt unlock`.
+#
+# Usage: deadbolt-ssh-load [--wait SECONDS]   (wait that long for an unlock)
+set -euo pipefail
+
+wait=0
+case "${1:-}" in
+  '') ;;
+  --wait) [[ "${2:-}" =~ ^[0-9]+$ ]] || { echo "usage: deadbolt-ssh-load [--wait SECONDS]" >&2; exit 2; }; wait="$2" ;;
+  *) echo "usage: deadbolt-ssh-load [--wait SECONDS]" >&2; exit 2 ;;
+esac
+systemd_sock="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/ssh-agent.socket"
+if [[ -n "${DEADBOLT_SSH_AGENT:-}" ]]; then
+  SSH_AUTH_SOCK="$DEADBOLT_SSH_AGENT"
+elif [[ -S "$systemd_sock" || -z "${SSH_AUTH_SOCK:-}" ]]; then
+  SSH_AUTH_SOCK="$systemd_sock"
+fi
+export SSH_AUTH_SOCK
+
+deadbolt="$(command -v deadbolt)" || { echo "deadbolt is not installed (dotctl apply --only system)" >&2; exit 1; }
+
+# Exit code 3: locked. Anything else: no vault on this device, or no daemon.
+deadline=$((SECONDS + wait))
+while :; do
+  rc=0
+  items="$("$deadbolt" ls --type ssh --tag "Dev Keys" 2>/dev/null)" || rc=$?
+  ((rc == 0)) && break
+  if ((SECONDS >= deadline)); then
+    if ((rc == 3)); then
+      echo "Deadbolt is locked: run deadbolt unlock, then deadbolt-ssh-load" >&2
+    else
+      echo "Deadbolt is not ready (exit $rc): join a vault with deadbolt join <code>, then deadbolt-ssh-load" >&2
+    fi
+    exit 1
+  fi
+  sleep 5
+done
+
+rc=0
+loaded="$(ssh-add -l 2>/dev/null)" || rc=$?
+((rc != 2)) || { echo "no ssh-agent at $SSH_AUTH_SOCK" >&2; exit 1; }
+
+added=0 present=0 failed=0
+while IFS=$'\t' read -r id label fingerprint; do
+  [[ -n "$id" ]] || continue
+  if [[ -n "$fingerprint" ]] && grep -Fq " $fingerprint " <<<"$loaded"; then
+    present=$((present + 1))
+  elif "$deadbolt" get -f private-key "$id" </dev/null | ssh-add -q - 2>/dev/null; then
+    added=$((added + 1))
+  else
+    echo "could not load SSH key $label ($id)" >&2
+    failed=$((failed + 1))
+  fi
+done <<<"$items"
+echo "Deadbolt SSH keys: $added added, $present already loaded, $failed failed"
+((failed == 0))
