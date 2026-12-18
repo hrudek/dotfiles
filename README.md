@@ -288,101 +288,125 @@ user. It reports permission problems and stopped/unreachable daemons without
 changing anything. To check a privileged local installation without joining the
 group, run `sudo docker info` yourself.
 
-## 1Password (SSH keys and signing secrets)
+## Deadbolt (SSH keys and signing secrets)
 
-SSH keys, the SSH host list, and app-signing material live in the 1Password
-vault **Dev Keys**. Nothing secret is in this (public) repository. Full runs
-(`init`, `apply`, `update`) end with the `secrets` layer
-(`dotctl apply --only secrets`), which sets up every machine the same way.
+SSH keys, the SSH host list, and app-signing material live in
+[Deadbolt](https://deadbolt.pw), in the vault this device joins. Nothing secret
+is in this (public) repository. Full runs (`init`, `apply`, `update`) end with
+the `secrets` layer (`dotctl apply --only secrets`), which sets up every machine
+the same way.
 
-**Installation (system layer).** Omarchy: `1password` and `1password-cli`
-from Omarchy's repository. Ubuntu, Ubuntu-WSL, Debian/Raspberry Pi OS:
-`1password-cli` from 1Password's signed APT repository (amd64/arm64). NixOS:
-`programs._1password-gui` and `programs._1password`; NixOS-WSL only the CLI.
-Windows: Scoop `1password-cli`. The Linux packages install `op` setgid
-`onepassword-cli`, which the desktop app integration requires.
+- *SSH keys*: items of type `ssh` tagged **Dev Keys** (also `dotctl`, `ssh`),
+  each with a field `file-name` (e.g. `github_id_ed25519`).
+- *Files*: items of type `document` tagged **dotctl** (also `Dev Keys`), each
+  with a field `dotctl-path`, the path below `$HOME` it is written to (e.g.
+  `.ssh/config.d/hosts.conf`). The field is the only list; the repository keeps
+  none.
 
-**Dotfiles.** `stow/1password` limits the 1Password SSH agent to the Dev Keys
-vault (`agent.toml`; copied to `%LOCALAPPDATA%` on Windows). `stow/ssh` links
-`~/.ssh/config.d/1password.conf`, which selects the agent socket, and
-`~/.local/bin/git-ssh-sign`. dotctl prepends `Include config.d/*.conf` to the
-otherwise unmanaged `~/.ssh/config` (backup: `config.dotctl-backup.<time>`).
+**Installation (system layer).** Omarchy, Ubuntu and Debian/Raspberry Pi OS get
+the standalone `deadbolt` CLI in `~/.local/bin` from the official install script
+when it is missing; `dotctl update` runs `deadbolt update`. Only the `dev`
+release channel has releases so far, so dotctl installs with
+`DEADBOLT_CHANNEL=dev` (set `DEADBOLT_CHANNEL=stable` to override). Assumptions:
+NixOS, both WSL flavours and native Windows are not set up by dotctl (the
+prebuilt binary is not packaged for NixOS, and WSL used the Windows password
+manager before); install Deadbolt there yourself if you need it, the secrets
+layer skips them.
 
-**Secrets layer.** How dotctl reaches 1Password depends on the machine:
+**Dotfiles.** `stow/ssh` links `~/.ssh/config.d/deadbolt.conf` (ssh uses the
+systemd user agent at `$XDG_RUNTIME_DIR/ssh-agent.socket` whenever it exists),
+`~/.local/bin/deadbolt-ssh-load` and `~/.local/bin/git-ssh-sign`. dotctl
+prepends `Include config.d/*.conf` to the otherwise unmanaged `~/.ssh/config`
+(backup: `config.dotctl-backup.<time>`).
 
-- *Desktop* (1Password app installed): dotctl adds the app to autostart,
-  starts it, and checks that *Unlock using system authentication*,
-  *Integrate with 1Password CLI*, and *Use the SSH agent* are enabled. These
-  settings are signed by the app and cannot be written from outside, so
-  dotctl opens the app and waits until you have switched them on. The CLI asks
-  for approval once per run.
-- *Headless* (servers, the Raspberry Pi): a service account for the Dev Keys
-  vault (and any other vaults you grant it), read-only or read+write depending
-  on how it was created. On the first interactive run dotctl asks for its
-  token and stores it in `~/.config/op/service-account.env` (mode 600). The
-  token of `homebase` is in the Private vault ("1Password service account -
-  dotctl homebase"). For another machine, create one on a desktop:
-  `op service-account create "dotctl: <host>" --vault "Dev Keys:read_items"`;
-  to let it write as well, grant write access per vault, for example
-  `--vault "Dev Keys:read_items" --vault "Infra:read_items,write_items"`.
-  The user service `dotctl-op-ssh-agent` runs an ssh-agent at
-  `$XDG_RUNTIME_DIR/op-ssh-agent.sock` and loads all SSH keys of the vault
-  into memory at start (and on every dotctl run); lingering keeps it running.
-  For full access, dotctl also adds your personal account (`op account add
-  --address my.1password.eu`: email, Secret Key, password, once per machine).
-  The `op` wrapper from `stow/1password` (`~/.local/bin/op`) picks the account
-  per call: while you are signed in, your personal account; otherwise the
-  service account whenever it suffices (`op read`/`run`/`inject` with
-  `op://Dev Keys/...` references, `item`/`document get|list` in its vaults; a
-  get without `--vault` tries it first). Writes (`item`/`document
-  create|edit|delete`) with `--vault` in its vaults try the service account
-  too and fall back to your personal account when it lacks write permission.
-  Everything else (other vaults, writes without `--vault`, lists across
-  vaults) asks for your password once; the session is
-  shared by all shells and agents until 30 idle minutes pass or the machine
-  reboots. On machines with the app the wrapper simply runs the real `op`.
-- *WSL*: skipped; use the Windows app (`op.exe`, its SSH agent).
+**Secrets layer.** When `deadbolt` is missing, locked, or this device has not
+joined a vault, the layer is skipped with a one-line hint (`deadbolt unlock`,
+`deadbolt join`) and the rest of the run goes on. Otherwise dotctl:
 
-Then dotctl:
-
-1. exports the public key of every SSH Key item to
-   `~/.ssh/1password/<file name>.pub` (item field *file name*);
-2. writes the documents listed in `packages/1password-files.txt` to their
-   paths (mode 600), including `~/.ssh/config.d/hosts.conf` from the
-   document "SSH - hosts.conf" and the iOS/Android signing files. A file
-   changed locally since the last sync is kept with a warning, never
-   overwritten;
-3. enables SSH signing of commits and tags with the item "SSH: Git signing"
-   (`~/.config/git/signing`, included by the Git config; disabled for work
-   repositories) and registers the key on GitHub once `gh` may manage signing
-   keys: `gh auth refresh -h github.com -s admin:ssh_signing_key`.
+1. exports the public key of every Dev Keys SSH item to
+   `~/.ssh/deadbolt/<file-name>.pub`. While `hosts.conf` still names keys as
+   `~/.ssh/1password/<file>.pub`, `~/.ssh/1password` is a link to
+   `~/.ssh/deadbolt` (replacing the old directory of exported public keys);
+   the link goes away once `hosts.conf` no longer uses that path;
+2. writes every `dotctl` document to `$HOME/<dotctl-path>` (mode 600),
+   including `~/.ssh/config.d/hosts.conf` and the iOS/Android signing files.
+   Unchanged files are left alone; a file changed locally since the last sync
+   is kept with a warning, never overwritten;
+3. enables the systemd user ssh-agent (OpenSSH's `ssh-agent.socket`, or the
+   dotctl unit `dotctl-ssh-agent.service` serving the same socket where the
+   system ships none) and the user service `deadbolt-ssh-agent.service`. After
+   login it waits up to 15 minutes for Deadbolt to be unlocked and loads every
+   Dev Keys key into the agent (`deadbolt get -f private-key <id> | ssh-add -`;
+   private keys never touch the disk, keys already loaded are skipped). dotctl
+   loads them right away too. After a later `deadbolt unlock`, run
+   `deadbolt-ssh-load`;
+4. enables SSH signing of commits and tags with the key whose `file-name` is
+   `git_signing_ed25519` (`~/.config/git/signing`, included by the Git config;
+   disabled for work repositories), signing through the agent, and registers
+   the key on GitHub once `gh` may manage signing keys:
+   `gh auth refresh -h github.com -s admin:ssh_signing_key`.
 
    The ADB host key (`~/.android/adbkey`) is synced the same way, so a Fire TV
    that once allowed it ("Always allow from this computer") accepts every
    machine.
 
+**New device.**
+
+```sh
+curl -fsSL https://deadbolt.pw/install | DEADBOLT_CHANNEL=dev sh   # or let dotctl apply --only system do it
+deadbolt devices add      # on a device that has the vault: shows a code
+deadbolt join <code>      # here
+deadbolt unlock
+dotctl apply
+```
+
 **Everyday use.**
 
-- New SSH key: create it in 1Password (*New Item > SSH Key*, vault Dev Keys),
-  add a text field *file name* (e.g. `nas_ed25519`), reference
-  `~/.ssh/1password/nas_ed25519.pub` with `IdentitiesOnly yes` in the hosts
-  document, then run `dotctl apply --only secrets`.
+- New SSH key: generate it (`ssh-keygen -t ed25519 -f nas_ed25519 -N ''`), add
+  it, then delete the local private key:
+  `deadbolt new ssh private-key=- file-name=nas_ed25519 --name "SSH: NAS" -t "Dev Keys" -t dotctl -t ssh < nas_ed25519`.
+  Reference `~/.ssh/deadbolt/nas_ed25519.pub` with `IdentitiesOnly yes` in the
+  hosts document, then run `dotctl apply --only secrets`.
 - Change hosts: edit `~/.ssh/config.d/hosts.conf`, then upload it:
-  `op document edit "SSH - hosts.conf" --vault "Dev Keys" ~/.ssh/config.d/hosts.conf`.
+  `deadbolt set "SSH - hosts.conf" file=$HOME/.ssh/config.d/hosts.conf`.
   Other machines pick it up with their next dotctl run.
-- New signing file: `op document create <file> --vault "Dev Keys" --title "<title>" --tags signing`
-  and add `<path below $HOME>|<title>` to `packages/1password-files.txt`.
-- Approval prompts: in 1Password set *Settings > Developer > Ask approval for
-  each new* to "application" and *Remember key approval* to "until 1Password
-  locks".
+- New file: `deadbolt new document file=<file> dotctl-path=<path below $HOME> --name "<title>" -t dotctl -t "Dev Keys"`.
 
-Whatever still needs your hands (app settings, a service account token, a
-`gh` scope, a locally changed file, ...) is listed at the end of every `init`,
+Whatever still needs your hands (unlocking Deadbolt, joining a vault, a `gh`
+scope, a locally changed file, ...) is listed at the end of every `init`,
 `apply`, `update`, `doctor`, and `stow` run under *Still to do by hand*, with
 the exact commands; the list is empty once everything is set up.
 
-`dotctl doctor` checks `op`, the app settings or service account, the agent,
-the exported public keys, the files from 1Password, and Git signing.
+`dotctl doctor` checks Deadbolt, the agent and its keys, the loader service, the
+exported public keys, the files from Deadbolt, and Git signing.
+
+### Removing 1Password from an existing machine
+
+dotctl no longer installs or configures 1Password, and never reinstalls it. On
+its next run it removes its own leftovers: the links into the deleted
+`stow/1password` (`~/.local/bin/op`, `~/.config/1Password/ssh/agent.toml`) and
+`~/.ssh/config.d/1password.conf`, and, once the Deadbolt keys are in the
+agent, the user service `dotctl-op-ssh-agent`. The rest is manual, once
+Deadbolt works (`dotctl doctor`):
+
+```sh
+# Omarchy / Arch
+sudo pacman -Rns 1password 1password-cli
+# Ubuntu / Debian
+sudo apt purge 1password-cli
+sudo rm -f /etc/apt/sources.list.d/dotctl-1password.sources /etc/apt/keyrings/1password.asc
+# headless machines, if dotctl has not removed it yet
+systemctl --user disable --now dotctl-op-ssh-agent
+rm -f ~/.config/systemd/user/dotctl-op-ssh-agent.service
+# everywhere: CLI config and service account token, app socket, autostart
+rm -rf ~/.config/op ~/.1password ~/.local/state/dotctl/1password
+rm -f ~/.config/autostart/1password.desktop
+```
+
+NixOS: the `programs._1password*` options are gone from `nix/`; the next
+`nixos-rebuild switch` removes the packages. Windows: `scoop uninstall
+1password-cli`. Revoke the old dotctl service accounts in 1Password once no
+machine uses them.
 
 ## Git identities
 
