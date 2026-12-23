@@ -1,6 +1,13 @@
 # User-local executables include dotctl and, on Ubuntu, the mise bootstrap.
 export PATH="$HOME/.local/bin:$PATH"
 
+for dir in "$HOME/.nix-profile/bin" /nix/var/nix/profiles/default/bin; do
+  if [[ -d "$dir" && ":$PATH:" != *":$dir:"* ]]; then
+    export PATH="$PATH:$dir"
+  fi
+done
+unset dir
+
 # Let GPG/pinentry ask for passphrases in the current terminal.
 export GPG_TTY="$(tty)"
 gpg-connect-agent updatestartuptty /bye >/dev/null 2>&1 || true

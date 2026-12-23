@@ -21,4 +21,5 @@ stow
 tree
 unzip
 wget
+xz-utils
 zoxide

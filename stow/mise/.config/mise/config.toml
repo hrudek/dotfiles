@@ -57,6 +57,7 @@ shfmt = "latest"
 lazygit = "latest"
 btop = "latest"
 starship = "latest"
+"npm:@shopify/cli" = "latest"
 
 # Language servers and formatters distributed through npm
 "npm:bash-language-server" = "latest"

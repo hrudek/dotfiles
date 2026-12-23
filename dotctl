@@ -444,6 +444,159 @@ doctor_docker() {
   fi
 }
 
+# Upstream Nix package manager with flakes enabled (multi-user daemon when
+# systemd is running, single-user otherwise).
+NIX_FLAKES_MARKER='# Managed by dotctl: enable nix-command and flakes'
+
+nix_bin() {
+  local candidate
+  if candidate="$(command -v nix 2>/dev/null)" && [[ -x "$candidate" ]]; then
+    printf '%s\n' "$candidate"
+    return 0
+  fi
+  for candidate in "$HOME/.nix-profile/bin/nix" /nix/var/nix/profiles/default/bin/nix; do
+    if [[ -x "$candidate" ]]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+nix_flakes_enabled() {
+  local nix features
+  nix="$(nix_bin)" || return 1
+  features="$("$nix" config show experimental-features 2>/dev/null)" || return 1
+  [[ " $features " == *" nix-command "* && " $features " == *" flakes "* ]]
+}
+
+ensure_nix_flakes_config() {
+  local conf as_sudo=false
+  if ! $DRY_RUN && nix_flakes_enabled; then
+    ok "Nix flakes and nix-command are enabled"
+    return
+  fi
+  if [[ -d /etc/nix || -x /nix/var/nix/profiles/default/bin/nix || -d /run/systemd/system ]]; then
+    conf=/etc/nix/nix.conf
+    as_sudo=true
+  else
+    conf="$CONFIG_HOME/nix/nix.conf"
+  fi
+  if $DRY_RUN; then
+    if nix_flakes_enabled; then
+      ok "Nix flakes and nix-command are enabled"
+    else
+      info "Would enable nix-command and flakes in $conf"
+    fi
+    return
+  fi
+  info "Enabling nix-command and flakes in $conf"
+  if $as_sudo; then
+    if ! grep -Fqx "$NIX_FLAKES_MARKER" "$conf" 2>/dev/null; then
+      run sudo install -d -m 755 /etc/nix
+      printf '\n%s\nextra-experimental-features = nix-command flakes\n' "$NIX_FLAKES_MARKER" | sudo tee -a "$conf" >/dev/null
+    fi
+    if [[ -d /run/systemd/system ]] && systemctl is-active --quiet nix-daemon.service 2>/dev/null; then
+      run sudo systemctl restart nix-daemon.service
+    fi
+  else
+    mkdir -p "${conf%/*}"
+    if ! grep -Fqx "$NIX_FLAKES_MARKER" "$conf" 2>/dev/null; then
+      printf '\n%s\nextra-experimental-features = nix-command flakes\n' "$NIX_FLAKES_MARKER" >> "$conf"
+    fi
+  fi
+}
+
+# Link nix into /usr/local/bin so non-interactive shells and already-running
+# desktop sessions find it without waiting for a login shell to source nix.sh.
+ensure_nix_global_link() {
+  local bin_dir="${DOTCTL_GLOBAL_BIN_DIR:-/usr/local/bin}" nix target current
+  local -a as=()
+  nix="$(nix_bin)" || return 0
+  [[ "$nix" == /nix/var/nix/profiles/default/bin/nix || "$nix" == "$HOME/.nix-profile/bin/nix" ]] || return 0
+  [[ -d "$bin_dir" ]] || return 0
+  [[ -w "$bin_dir" ]] || as=(sudo)
+  target="$bin_dir/nix"
+  if [[ -L "$target" ]]; then
+    current="$(readlink "$target")"
+    if [[ "$current" == "$nix" ]]; then
+      ok "$target links to $nix"
+      return 0
+    fi
+    if [[ "$current" != /nix/* && "$current" != "$HOME/.nix-profile/"* ]]; then
+      warn "$target links to $current, not to Nix; leaving it alone"
+      return 0
+    fi
+    info "Relinking $target to $nix"
+    run "${as[@]}" ln -sfn "$nix" "$target"
+  elif [[ -e "$target" ]]; then
+    warn "$target exists and is not a dotctl link; leaving it alone"
+  else
+    info "Linking $target to $nix"
+    run "${as[@]}" ln -s "$nix" "$target"
+  fi
+}
+
+ensure_nix() {
+  local nix installer mode_flag="--no-daemon"
+  if [[ -d /run/systemd/system ]]; then mode_flag="--daemon"; fi
+  if nix="$(nix_bin)"; then
+    ok "Nix is installed: $nix"
+  else
+    info "Installing Nix ($mode_flag) from nixos.org"
+    if $DRY_RUN; then
+      info "Would download and run https://nixos.org/nix/install with $mode_flag --yes"
+    else
+      installer="$(mktemp)"
+      if ! curl -fsSL --retry 2 --connect-timeout 10 --max-time 60 https://nixos.org/nix/install -o "$installer" \
+        || ! sh "$installer" "$mode_flag" --yes; then
+        rm -f "$installer"
+        die "failed to install Nix"
+      fi
+      rm -f "$installer"
+      nix="$(nix_bin)" || die "Nix installer did not create a nix executable"
+      ok "Nix installed: $nix"
+    fi
+  fi
+  if [[ -d /run/systemd/system ]] && systemctl list-unit-files nix-daemon.socket >/dev/null 2>&1; then
+    if ! systemctl is-enabled --quiet nix-daemon.socket 2>/dev/null; then
+      run sudo systemctl enable nix-daemon.socket
+    fi
+    if ! systemctl is-active --quiet nix-daemon.socket 2>/dev/null; then
+      run sudo systemctl start nix-daemon.socket
+    fi
+  fi
+  ensure_nix_flakes_config
+  ensure_nix_global_link
+}
+
+doctor_nix() {
+  local nix
+  if nix="$(nix_bin)"; then
+    check_ok "Nix is installed: $nix"
+  else
+    check_fail "Nix is missing (run: dotctl apply --only system)"
+    return
+  fi
+  if command -v nix >/dev/null 2>&1; then
+    check_ok "nix is on PATH"
+  else
+    check_fail "nix is not on PATH (run: dotctl apply --only system)"
+  fi
+  if [[ -x /nix/var/nix/profiles/default/bin/nix && -d /run/systemd/system ]]; then
+    if systemctl is-active --quiet nix-daemon.socket 2>/dev/null || systemctl is-active --quiet nix-daemon.service 2>/dev/null; then
+      check_ok "nix-daemon is active"
+    else
+      check_fail "nix-daemon is not active (run: dotctl apply --only system)"
+    fi
+  fi
+  if nix_flakes_enabled; then
+    check_ok "Nix flakes and nix-command are enabled"
+  else
+    check_fail "Nix flakes / nix-command are not enabled (run: dotctl apply --only system)"
+  fi
+}
+
 # Rex (Superlogical) from its signed APT repository. The key has no public URL,
 # so it is committed and checked against its fingerprint. Debian ships an
 # unrelated package named rex, so APT is pinned to Superlogical's.
@@ -810,12 +963,14 @@ system_layer() {
       ubuntu_prerequisites
       apt_docker
       apt_rex
+      ensure_nix
       install_deadbolt "$mode"
       ;;
     debian)
       ubuntu_prerequisites
       apt_docker
       apt_rex
+      ensure_nix
       install_deadbolt "$mode"
       ensure_fish_login_shell
       ;;
@@ -823,10 +978,12 @@ system_layer() {
       ubuntu_prerequisites
       apt_docker
       apt_rex
+      ensure_nix
       ensure_fish_login_shell
       ;;
     omarchy)
       omarchy_prerequisites
+      ensure_nix
       install_deadbolt "$mode"
       ensure_docker_service
       ensure_docker_group
@@ -1807,7 +1964,7 @@ T3_SERVICE_DROPIN="$HOME/.config/systemd/user/t3code.service.d/dotctl-path.conf"
 
 ensure_t3_service_path() {
   local wanted drive dir
-  local path='%h/.local/share/mise/shims:%h/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
+  local path='%h/.local/share/mise/shims:%h/.local/bin:%h/.nix-profile/bin:/nix/var/nix/profiles/default/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
   # Under WSL agents also need powershell.exe: append the Windows directories
   # as add_wsl_windows_path does, last so Linux tools keep precedence.
   if is_wsl; then
@@ -2697,6 +2854,7 @@ EOF
       ;;
   esac
   case "$p" in ubuntu|ubuntu-wsl|debian|omarchy|nixos|nixos-wsl) doctor_docker ;; esac
+  case "$p" in ubuntu|ubuntu-wsl|debian|omarchy) doctor_nix ;; esac
   if [[ "$p" != windows ]]; then
     grep -Fqx '# Managed by dotctl: mise activation' "$HOME/.bashrc" 2>/dev/null && check_ok "Bash activates mise" || check_fail "Bash does not activate mise ($HOME/.bashrc)"
   fi

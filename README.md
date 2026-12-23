@@ -2,8 +2,8 @@
 
 Dotfiles for NixOS, NixOS-WSL, Ubuntu, Ubuntu-WSL, Debian (including 64-bit
 Raspberry Pi OS), Omarchy, and a minimal native Windows setup. `dotctl` detects
-the platform; there is no Nix installation path on Ubuntu, Debian, Omarchy, or
-Windows.
+the platform and installs upstream Nix (with flakes enabled) alongside mise on
+Linux; Windows uses Scoop and mise without Nix.
 
 ## Bootstrap
 
@@ -28,7 +28,9 @@ suite): the signing key is `packages/rex-archive-keyring.gpg` and is checked
 against its fingerprint, APT is pinned to Superlogical's `rex` (Debian ships an
 unrelated package of that name), and unattended-upgrades includes the
 repository. Hand-made `rex` APT files are replaced by the `dotctl-` ones. mise is
-installed with its official installer when absent. Nix is never installed.
+installed with its official installer when absent, and upstream Nix is installed
+in multi-user daemon mode (or single-user when systemd is absent) with
+`nix-command` and `flakes` enabled.
 Zoxide is installed as a system package, and the managed Fish and Zsh configs
 activate its `z` command automatically in new shell sessions.
 
