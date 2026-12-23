@@ -60,6 +60,9 @@ mark=$SECONDS
 all_args=("$@")
 
 SIMBOX=${SIMBOX:-$(command -v simbox || echo "$HOME/code/simbox/.venv/bin/simbox")}
+# On Linux, sweetpad (x86sim's Swift Build) prefers a swiftly toolchain of its pinned version over the one x86sim
+# installed; on Arch that one can lack libraries (exit 127). Point it at an empty folder, so x86sim's is used.
+export SWIFTLY_HOME_DIR=${X86SIM_SWIFTLY_HOME_DIR:-$HOME/.local/share/x86sim-dev/no-swiftly}
 X86SIM=${X86SIM:-$HOME/.local/share/simbox/engine/x86sim/current/x86sim.AppImage}
 XCODEGEN=${XCODEGEN:-$(command -v xcodegen || echo "$HOME/.local/share/omarchy-apple-dev/xcodegen/current/xcodegen")}
 LOCK=${IOS_SIM_LOCK:-$HOME/.cache/ios-sim.lock}

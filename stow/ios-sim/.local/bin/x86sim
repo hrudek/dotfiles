@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 # The x86sim engine that simbox installed (simbox engine install --backend x86sim). Override with X86SIM.
+# On Linux, sweetpad (x86sim's Swift Build) prefers a swiftly toolchain of its pinned version over the one x86sim
+# installed; on Arch that one can lack libraries (exit 127). Point it at an empty folder, so x86sim's is used.
+export SWIFTLY_HOME_DIR=${X86SIM_SWIFTLY_HOME_DIR:-$HOME/.local/share/x86sim-dev/no-swiftly}
 bin=${X86SIM:-$HOME/.local/share/simbox/engine/x86sim/current/x86sim.AppImage}
 [[ -x "$bin" ]] || { echo "x86sim: $bin is missing (install it with: simbox engine install --backend x86sim)" >&2; exit 127; }
 exec "$bin" "$@"
