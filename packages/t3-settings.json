@@ -3,6 +3,7 @@
     "claudeAgent": { "driver": "claudeAgent", "enabled": true },
     "codex": { "driver": "codex", "enabled": true },
     "opencode": { "driver": "opencode", "displayName": "OpenCode", "enabled": true },
+    "antigravity": { "driver": "antigravity", "enabled": true },
     "pi": { "driver": "pi", "enabled": false }
   }
 }

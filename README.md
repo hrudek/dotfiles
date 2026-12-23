@@ -196,7 +196,7 @@ under `%USERPROFILE%`. `dotctl` installs Scoop when absent, updates it, installs
 mise through Scoop, installs native prerequisites such as GCC from
 `packages/windows-scoop.txt`, and uses `windows/mise.toml` for the minimal
 Windows toolset: Node.js, Neovim, Tree-sitter, ripgrep, fd, fzf, zoxide,
-Lazygit, Pi, Claude Code, Codex, GitHub Copilot CLI, and Herdr. This
+Lazygit, Pi, Claude Code, Codex, GitHub Copilot CLI, Antigravity CLI (`agy`), and Herdr. This
 tool configuration is copied to mise's global user config so its shims resolve
 the managed tools outside the repository as well. `dotctl` activates zoxide in
 Git Bash and PowerShell, making its `z` navigation command available in new
@@ -498,7 +498,7 @@ access is chosen once by hand with `t3 up`, because it signs in interactively.
 `packages/t3-themes/` (Catppuccin Macchiato) into `~/.t3/userdata/themes/`.
 It also merges `packages/t3-settings.json` into `~/.t3/userdata/settings.json`
 (each model runs in its own harness: Claude models in Claude, GPT models in
-Codex, DeepSeek in OpenCode; Pi stays off) and restarts the background service when that changes. The themes are copied,
+Codex, DeepSeek in OpenCode, Gemini in Antigravity; Pi stays off) and restarts the background service when that changes. The themes are copied,
 not stowed, because T3 Code ignores symlinked theme files. Select it under Settings → Appearance, or switch all
 clients of this machine's server with `t3 theme set catppuccin-macchiato`.
 
@@ -571,7 +571,7 @@ Portable Linux development tools, including `direnv`, are declared in
 `stow/mise/.config/mise/config.toml`. Fish and Zsh load the direnv shell hook; on Linux, `dotctl` also adds a marked mise activation block to `~/.bashrc` so Bash finds the mise tools;
 because that block only runs in interactive shells, on Ubuntu, Debian and
 Omarchy `dotctl` also links the tools listed in `packages/mise-global-links.txt`
-(OpenCode, Claude Code, Codex, Copilot and Pi) from `/usr/local/bin` to their
+(OpenCode, Claude Code, Codex, Copilot, Antigravity and Pi) from `/usr/local/bin` to their
 mise shims, using sudo when the directory is not writable, so `sh -c`, services
 and apps find them too. It never replaces a file or symlink it did not create,
 skips tools without a shim, and removes its own links for tools dropped from the

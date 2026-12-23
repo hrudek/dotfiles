@@ -1893,7 +1893,7 @@ sync_opencode_settings() {
 
 # T3 Code writes ~/.t3/userdata/settings.json itself, so the managed keys are
 # merged in. It enables the native harness per model family (Claude, Codex,
-# OpenCode for DeepSeek) and keeps Pi off.
+# OpenCode for DeepSeek, Antigravity for Gemini) and keeps Pi off.
 T3_SETTINGS="$HOME/.t3/userdata/settings.json"
 
 sync_t3_settings() {
@@ -2605,6 +2605,7 @@ fd
 fzf
 zoxide
 lazygit
+agy
 claude
 codex
 copilot

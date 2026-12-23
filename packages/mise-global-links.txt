@@ -5,4 +5,5 @@ opencode
 claude
 codex
 copilot
+agy
 pi

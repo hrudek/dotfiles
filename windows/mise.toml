@@ -15,6 +15,7 @@ zoxide = "latest"
 lazygit = "latest"
 tree-sitter = "latest"
 
+agy = "latest"
 claude = "latest"
 codex = "latest"
 copilot = "latest"
