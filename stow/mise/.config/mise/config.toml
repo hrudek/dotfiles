@@ -69,6 +69,7 @@ kubeconform = "latest"
 
 # AI/development agents. These tools skip the default 24h release-age delay
 # and check hourly (mise's minimum), so new releases arrive within about an hour.
+agy = { version = "latest", minimum_release_age = "0s", auto_update = "1h" }
 claude = { version = "latest", minimum_release_age = "0s", auto_update = "1h" }
 codex = { version = "latest", minimum_release_age = "0s", auto_update = "1h" }
 copilot = { version = "latest", minimum_release_age = "0s", auto_update = "1h" }
