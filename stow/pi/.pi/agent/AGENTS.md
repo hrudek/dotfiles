@@ -14,3 +14,7 @@
 - Use the shared devices `iphone-duo` and `apple-watch` (paired). Never create per-project devices.
 - Long runs (first boot, test suites): `systemd-run --user --wait --collect -P -p WorkingDirectory=$PWD ios-sim test`, so agent restarts don't kill them.
 - macOS CI only for what Linux cannot do: signing, archives, TestFlight, App Intents metadata checks.
+
+# Memory pressure
+
+- Never close, kill or restart T3 Code to free up memory: it hosts all agent sessions. Free memory elsewhere (own builds, simulators, test processes you started), or ask.
