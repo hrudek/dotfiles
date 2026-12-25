@@ -25,5 +25,5 @@ When merging, never stack. When not merging, stack only when a unit builds on an
 1. Authorized only by `PASS`/`PASS+NOTES` for the exact head, all automatically started checks green (a repo without CI has none), and resolved review threads. Check with `pull_request_read` (checks, threads).
 2. Right before merging, `git fetch` the base. A conflict, or a base change to a file the patch touches or calls: the owner rebases, then re-verify per the patch-id rule. Otherwise merge without rebasing.
 3. `pull_request_merge` with `expectedHeadSha` = the verified SHA, `method:"squash"` (fall back to `"merge"` only if the repo forbids squash; never `"fast-forward"`). If the head moved, go back to step 1. Read the PR back: state merged.
-4. After merging, read base CI (`gh run list --branch <base> --json headSha,status,conclusion --limit 5`). Red: the fix is the next unit, before any other merge.
+4. After merging, read base CI (`gh run list --branch <base> --json headSha,status,conclusion --limit 5`). Red: the fix is the next unit, before any other merge. Do not wait for release or TestFlight runs: report the run URL and move on, unless the operator asked for the result. Then use one long background watch.
 5. Stacks land bottom first, one PR at a time; after each merge the next owner retargets to the base and rebases, then the patch-id rule applies.

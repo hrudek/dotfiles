@@ -38,6 +38,8 @@ Trust artifacts (commits, PR state, checks, verdicts), never a self-report. Loos
 
 Call `orchestrator_capabilities` once per chat and use only IDs it lists. All roles run in `claudeAgent`; never xhigh or above.
 
+**Usage limit:** when a model hits its limit, start the role again at once on the next strongest listed model, from another provider if needed, and say so. Never sleep or wait for the reset.
+
 | Role | Model, `options` |
 |---|---|
 | Owner tier 2–3, design | strongest Opus, `{effort:"medium"}` |
