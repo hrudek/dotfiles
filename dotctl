@@ -1838,44 +1838,52 @@ disk_cleanup_tmp() {
 }
 
 # Succeeds if a process has its working directory, its program, or an open or
-# mapped file at or below the given resolved path.
+# mapped file in the given directory; 1 if none has, 2 on an error. Compares
+# device:inode, as a bind mount shows the same file under several paths.
 disk_cleanup_in_use() {
-  local dir="$1" path
-  while IFS= read -r -d '' path; do
-    [[ "$path/" != "$dir"/* ]] || return 0
-  done < <(find /proc/[0-9]*/{cwd,exe,fd} -maxdepth 1 -type l -printf '%l\0' 2>/dev/null)
+  local used
+  # Collected first: the find below has the directory open itself.
   # /proc/<pid>/maps writes a newline in a path as \012.
-  while IFS= read -r path; do
-    [[ "$path" != "${dir//$'\n'/\\012}"/* ]] || return 0
-  done < <(sed -n 's|^[^/]*/|/|p' /proc/[0-9]*/maps 2>/dev/null | sort -u)
-  return 1
+  used="$({
+    find -L /proc/[0-9]*/{cwd,exe,fd} -maxdepth 1 -printf '%D:%i\n'
+    sed -n 's|^[^/]*/|/|p' /proc/[0-9]*/maps | sort -u | tr '\n' '\0' | sed -z 's/\\012/\n/g' |
+      xargs -0r stat -L --printf '%d:%i\n' --
+  } 2>/dev/null || true)"
+  [[ -n "$used" ]] || return 2
+  grep -qFxf <(printf '%s\n' "$used") < <(find "$1" -ignore_readdir_race -printf '%D:%i\n')
 }
 
-# Succeeds if nothing below the directory was written or read for 3 days and no
-# process uses it; 1 if it is still used, 2 if that cannot be determined. Access
-# times count for files only: walking a directory updates its own.
+# Succeeds if nothing below the directory was written, changed or read for 3
+# days and no process uses it; 1 if it is still used, 2 if that cannot be
+# determined. Access times count for files only: walking a directory updates its
+# own.
 disk_cleanup_unused() {
-  local recent
-  recent="$(find "$1" -ignore_readdir_race \( -mtime -3 -o -type f -atime -3 \) -printf x -quit)" || return 2
-  [[ -z "$recent" ]] && ! disk_cleanup_in_use "$1"
+  local recent rc=0
+  recent="$(find "$1" -ignore_readdir_race \( -mtime -3 -o -ctime -3 -o -type f -atime -3 \) -printf x -quit)" || return 2
+  [[ -z "$recent" ]] || return 1
+  disk_cleanup_in_use "$1" || rc=$?
+  case "$rc" in 0) return 1 ;; 1) return 0 ;; *) return 2 ;; esac
 }
 
 # Terraform links providers from the plugin cache into .terraform, so a recent
 # `terraform init` may show only there.
 disk_cleanup_terraform_plugins() {
-  local root plugins worktree recent rc status=0
+  local root cache plugins worktree tracked recent rc status=0
   local -a found
   [[ -d "$HOME/.t3/worktrees" && ! -L "$HOME/.t3/worktrees" ]] || return 0
   root="$(cd "$HOME/.t3/worktrees" && pwd -P)" || return 1
-  mapfile -d '' -t found < <(find "$root" -mindepth 3 -maxdepth 5 -ignore_readdir_race \
-    ! -name .cache ! -path '*/.cache/terraform' ! -path '*/.cache/terraform/plugins' -prune -o \
-    -path '*/.cache/terraform/plugins' -type d -print0)
+  mapfile -d '' -t found < <(find "$root" -mindepth 2 -maxdepth 2 -ignore_readdir_race -type d -print0)
   wait "$!" || status=1
-  for plugins in "${found[@]}"; do
-    worktree="${plugins%/.cache/terraform/plugins}"
-    [[ -z "$(git -C "$worktree" ls-files -- .cache/terraform/plugins 2>/dev/null)" ]] || continue
+  for worktree in "${found[@]}"; do
+    cache="$worktree/.cache"; plugins="$cache/terraform/plugins"
+    [[ -d "$plugins" && ! -L "$cache" && ! -L "$cache/terraform" && ! -L "$plugins" ]] || continue
+    if [[ -e "$worktree/.git" || -L "$worktree/.git" ]]; then
+      tracked="$(git -C "$worktree" ls-files -- .cache/terraform/plugins)" || {
+        warn "keeping $plugins: git cannot tell whether it is tracked"; status=1; continue; }
+      [[ -z "$tracked" ]] || continue
+    fi
     recent="$(find "$worktree" -ignore_readdir_race -type d \( ! -readable -o ! -executable \) -prune -o \
-      -path '*/.terraform/*' -mtime -3 -printf x -quit)" || { status=1; continue; }
+      -path '*/.terraform/*' \( -mtime -3 -o -ctime -3 \) -printf x -quit)" || { status=1; continue; }
     [[ -z "$recent" ]] || continue
     rc=0; disk_cleanup_unused "$plugins" || rc=$?
     case "$rc" in
