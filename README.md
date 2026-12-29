@@ -449,7 +449,9 @@ the Catppuccin Macchiato theme in `themes/` and `statusline.sh`, which shows
 Claude subscription usage. Claude Code rewrites `settings.json` itself, so
 `dotctl apply --only integrations` merges the managed keys from
 `packages/claude-settings.json` into it with `jq` (theme, status line,
-experimental Code Mode). It also adds the `executor` MCP server at user scope.
+experimental Code Mode), and sets the temp directory described under
+[Disk cleanup](#disk-cleanup). It also adds the `executor` MCP server at user
+scope.
 
 `stow/opencode` links OpenCode's `~/.config/opencode/opencode.json` (system
 theme, no self-update since mise updates OpenCode) file by file, because the
@@ -640,6 +642,14 @@ the largest projects in `~/code` unchanged for 30 days. Remove those by hand.
 `~/.cache` unused for 30 days, except the caches listed in
 `~/.config/user-tmpfiles.d/dotctl-cache.conf`, which their tools manage
 themselves. Lingering is enabled so both timers run without a login.
+
+On these machines Claude Code keeps its temp files (session scratchpads) in
+`~/.cache/claude-tmp` instead of `/tmp`, which is RAM with a per-user quota.
+`dotctl apply --only integrations` creates the directory and sets
+`CLAUDE_CODE_TMPDIR` in `~/.claude/settings.json`; new sessions use it.
+`systemd-tmpfiles` deletes its contents after 7 days without being read,
+written or changed (the rule comes with `dotctl apply --only tools`). Freshly
+extracted or cloned files with old modification dates count as new.
 
 ```bash
 dotctl --dry-run disk-cleanup                        # show what it would delete

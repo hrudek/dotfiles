@@ -1768,7 +1768,8 @@ ensure_mise_tool_update_service() {
 # Daily disk cleanup: a systemd user timer runs `dotctl disk-cleanup`, which
 # only deletes what tools can download or rebuild, and reports (never deletes)
 # old worktrees, scratch folders and projects. systemd-tmpfiles ages out
-# ~/.cache, except caches that break when single files disappear.
+# ~/.cache after 30 days, except caches that break when single files disappear,
+# and Claude Code's temp directory after 7 days.
 DISK_CLEANUP_UNIT=dotctl-disk-cleanup
 DISK_CLEANUP_TMPFILES="$HOME/.config/user-tmpfiles.d/dotctl-cache.conf"
 # Repositories whose stale worktree records `git worktree prune` removes:
@@ -1779,6 +1780,8 @@ DISK_CLEANUP_REPO_ROOTS=("$HOME/code" "$HOME/dotfiles" "$HOME/iac" "$HOME/rakazo
 # (iac-managed holds a mise.toml that mise tracks).
 DISK_CLEANUP_CACHE_KEEP=(mise uv pnpm ms-playwright corepack node/corepack node-gyp prisma t3code pi opencode
   claude-cli-nodejs aube iac-managed iac-cleanup tristan-collect)
+# On disk because /tmp is a RAM-backed tmpfs with a per-user quota.
+CLAUDE_TMPDIR="$HOME/.cache/claude-tmp"
 DISK_CLEANUP_FAILURES=0
 
 disk_cleanup_wanted() {
@@ -1800,6 +1803,7 @@ ensure_disk_cleanup_timer() {
     '[Install]' 'WantedBy=timers.target')"
   tmpfiles='# Managed by dotctl: delete files in ~/.cache unused for 30 days.'$'\n''e %C - - - 30d'
   for name in "${DISK_CLEANUP_CACHE_KEEP[@]}"; do tmpfiles+=$'\n'"x %C/$name"; done
+  tmpfiles+=$'\n'"# Claude Code's temp directory: delete contents unused for 7 days."$'\n'"d $CLAUDE_TMPDIR 0700 - - 7d"
   if $DRY_RUN; then info "Would install and enable the daily disk cleanup timer and ~/.cache aging"; return; fi
   mkdir -p "$dir" "${DISK_CLEANUP_TMPFILES%/*}"
   if [[ ! -f "$dir/$DISK_CLEANUP_UNIT.service" || "$(<"$dir/$DISK_CLEANUP_UNIT.service")" != "$service" ]]; then
@@ -2003,16 +2007,23 @@ herdr_plugins_file() {
 CLAUDE_SETTINGS="$HOME/.claude/settings.json"
 
 sync_claude() {
-  local managed="$REPO/packages/claude-settings.json" merged
+  local managed="$REPO/packages/claude-settings.json" merged tmpdir=""
+  local filter='.[0] * .[1] | if $tmpdir == "" then . else .env.CLAUDE_CODE_TMPDIR = $tmpdir end'
   info "Syncing Claude Code settings"
+  # Claude Code does not expand ~ in CLAUDE_CODE_TMPDIR, so the path is set
+  # here instead of in the managed file.
+  if disk_cleanup_wanted; then
+    tmpdir="$CLAUDE_TMPDIR"
+    run install -d -m 700 "$tmpdir"
+  fi
   if ! command -v jq >/dev/null 2>&1; then
     warn "jq is missing; skipping Claude Code settings"
   elif $DRY_RUN; then
-    show_cmd jq -s '.[0] * .[1]' "$CLAUDE_SETTINGS" "$managed"
+    show_cmd jq -s --arg tmpdir "$tmpdir" "$filter" "$CLAUDE_SETTINGS" "$managed"
   else
     mkdir -p "$(dirname "$CLAUDE_SETTINGS")"
     [[ -s "$CLAUDE_SETTINGS" ]] || printf '{}\n' > "$CLAUDE_SETTINGS"
-    merged="$(jq -s '.[0] * .[1]' "$CLAUDE_SETTINGS" "$managed")" || die "cannot merge $managed into $CLAUDE_SETTINGS"
+    merged="$(jq -s --arg tmpdir "$tmpdir" "$filter" "$CLAUDE_SETTINGS" "$managed")" || die "cannot merge $managed into $CLAUDE_SETTINGS"
     printf '%s\n' "$merged" > "$CLAUDE_SETTINGS"
   fi
   info "Syncing Claude Code MCP servers"

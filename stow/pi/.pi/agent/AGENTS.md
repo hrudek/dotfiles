@@ -8,6 +8,11 @@
 - Use codemode to batch independent calls and to filter/aggregate data in the script. Return only the condensed result, never raw dumps.
 - Work targeted: no broad exploration when the path/goal is known.
 
+# Temporary files
+
+- Put large or throwaway files (venvs, builds, `node_modules`, repo clones) in the session scratchpad or `~/.cache`, never directly in `/tmp`: it is RAM with a quota.
+- Delete them as soon as they are no longer needed.
+
 # iOS projects (Linux)
 
 - Build, run and test iOS apps locally with `ios-sim` (simbox + x86sim, no Mac): `ios-sim build|run|test`; `ios-sim help` for config (`.ios-sim`) and known limits.
