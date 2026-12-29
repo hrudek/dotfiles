@@ -633,6 +633,12 @@ deletes only what tools download or rebuild on demand:
 - stale `git worktree` records (folders already gone for a week) of the
   repositories in `~/code`, `~/dotfiles`, `~/iac` and `~/rakazo`
 - your own files in `/tmp` neither written nor read for 7 days, and empty folders
+- the Terraform provider cache (`.cache/terraform/plugins`) of each worktree in
+  `~/.t3/worktrees` unused for 3 days; `terraform init` downloads it again
+- each Xcode DerivedData directory in `~/.cache/orbit-derived` (Orbit's local
+  simulator builds) unused for 3 days, always as a whole
+
+The last two skip anything a running process of yours still uses.
 
 It only reports, and never deletes, mise tool versions no config uses (`mise
 prune --dry-run`), T3 worktrees and scratch folders unchanged for 30 days, and

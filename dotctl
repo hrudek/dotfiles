@@ -1779,7 +1779,7 @@ DISK_CLEANUP_REPO_ROOTS=("$HOME/code" "$HOME/dotfiles" "$HOME/iac" "$HOME/rakazo
 # them themselves, need them complete, or keep configs and work files there
 # (iac-managed holds a mise.toml that mise tracks).
 DISK_CLEANUP_CACHE_KEEP=(mise uv pnpm ms-playwright corepack node/corepack node-gyp prisma t3code pi opencode
-  claude-cli-nodejs aube iac-managed iac-cleanup tristan-collect x86sim)
+  claude-cli-nodejs aube iac-managed iac-cleanup tristan-collect x86sim orbit-derived)
 # On disk because /tmp is a RAM-backed tmpfs with a per-user quota.
 CLAUDE_TMPDIR="$HOME/.cache/claude-tmp"
 DISK_CLEANUP_FAILURES=0
@@ -1837,6 +1837,84 @@ disk_cleanup_tmp() {
   return "$status"
 }
 
+# Succeeds if a process has its working directory, its program, or an open or
+# mapped file at or below the given resolved path.
+disk_cleanup_in_use() {
+  local dir="$1" path
+  while IFS= read -r -d '' path; do
+    [[ "$path/" != "$dir"/* ]] || return 0
+  done < <(find /proc/[0-9]*/{cwd,exe,fd} -maxdepth 1 -type l -printf '%l\0' 2>/dev/null)
+  # /proc/<pid>/maps writes a newline in a path as \012.
+  while IFS= read -r path; do
+    [[ "$path" != "${dir//$'\n'/\\012}"/* ]] || return 0
+  done < <(sed -n 's|^[^/]*/|/|p' /proc/[0-9]*/maps 2>/dev/null | sort -u)
+  return 1
+}
+
+# Succeeds if nothing below the directory was written or read for 3 days and no
+# process uses it; 1 if it is still used, 2 if that cannot be determined. Access
+# times count for files only: walking a directory updates its own.
+disk_cleanup_unused() {
+  local recent
+  recent="$(find "$1" -ignore_readdir_race \( -mtime -3 -o -type f -atime -3 \) -printf x -quit)" || return 2
+  [[ -z "$recent" ]] && ! disk_cleanup_in_use "$1"
+}
+
+# Terraform links providers from the plugin cache into .terraform, so a recent
+# `terraform init` may show only there.
+disk_cleanup_terraform_plugins() {
+  local root plugins worktree recent rc status=0
+  local -a found
+  [[ -d "$HOME/.t3/worktrees" && ! -L "$HOME/.t3/worktrees" ]] || return 0
+  root="$(cd "$HOME/.t3/worktrees" && pwd -P)" || return 1
+  mapfile -d '' -t found < <(find "$root" -mindepth 3 -maxdepth 5 -ignore_readdir_race \
+    ! -name .cache ! -path '*/.cache/terraform' ! -path '*/.cache/terraform/plugins' -prune -o \
+    -path '*/.cache/terraform/plugins' -type d -print0)
+  wait "$!" || status=1
+  for plugins in "${found[@]}"; do
+    worktree="${plugins%/.cache/terraform/plugins}"
+    [[ -z "$(git -C "$worktree" ls-files -- .cache/terraform/plugins 2>/dev/null)" ]] || continue
+    recent="$(find "$worktree" -ignore_readdir_race -type d \( ! -readable -o ! -executable \) -prune -o \
+      -path '*/.terraform/*' -mtime -3 -printf x -quit)" || { status=1; continue; }
+    [[ -z "$recent" ]] || continue
+    rc=0; disk_cleanup_unused "$plugins" || rc=$?
+    case "$rc" in
+      0) printf 'deleting %q\n' "$plugins"; rm -rf -- "$plugins" || status=1 ;;
+      2) status=1 ;;
+    esac
+  done
+  return "$status"
+}
+
+# Xcode DerivedData of Orbit's local simulator builds, one directory per
+# checkout. Renamed first, so an interrupted deletion never leaves a partial
+# directory where a build looks for it. Other users' entries (lost+found if this
+# is a mount point) are skipped.
+disk_cleanup_orbit_derived() {
+  local root dir trash rc status=0
+  local -a found
+  [[ -d "$HOME/.cache/orbit-derived" && ! -L "$HOME/.cache/orbit-derived" ]] || return 0
+  root="$(cd "$HOME/.cache/orbit-derived" && pwd -P)" || return 1
+  mapfile -d '' -t found < <(find "$root" -mindepth 1 -maxdepth 1 -ignore_readdir_race -type d -user "$(id -un)" -print0)
+  wait "$!" || status=1
+  for dir in "${found[@]}"; do
+    rc=0; disk_cleanup_unused "$dir" || rc=$?
+    case "$rc" in
+      0)
+        printf 'deleting %q\n' "$dir"
+        trash="$dir"
+        if [[ "$dir" != *.deleting ]]; then
+          trash="$dir.deleting"
+          mv -T -- "$dir" "$trash" || { status=1; continue; }
+        fi
+        rm -rf -- "$trash" || status=1
+        ;;
+      2) status=1 ;;
+    esac
+  done
+  return "$status"
+}
+
 disk_cleanup_has() { command -v "$1" >/dev/null 2>&1; }
 
 disk_cleanup_step() {
@@ -1881,6 +1959,8 @@ cmd_disk_cleanup() {
     done
   done
   disk_cleanup_step "own files in /tmp older than 7 days" disk_cleanup_tmp
+  disk_cleanup_step "Terraform provider caches in ~/.t3/worktrees unused for 3 days" disk_cleanup_terraform_plugins
+  disk_cleanup_step "Orbit DerivedData in ~/.cache/orbit-derived unused for 3 days" disk_cleanup_orbit_derived
 
   printf '\n== report only, nothing below was deleted\n'
   if disk_cleanup_has mise; then printf '\n-- mise tool versions no tracked config uses (mise prune --dry-run)\n'; mise prune --dry-run 2>&1 || true; fi
