@@ -2140,6 +2140,20 @@ sync_t3_themes() {
   done
 }
 
+PI_PACKAGE_FAILURES=()
+
+# `pi list` also shows packages that are only configured; an installed one has
+# its path on the following line.
+pi_package_installed() {
+  local source="$1" pi_list="$2"
+  grep -Fx -A1 -- "  $source" <<< "$pi_list" | grep -q '^    '
+}
+
+# Called after the remaining layers, so one missing package does not block them.
+check_pi_package_failures() {
+  ((${#PI_PACKAGE_FAILURES[@]} == 0)) || die "could not install Pi packages: ${PI_PACKAGE_FAILURES[*]}"
+}
+
 sync_integrations() {
   local source integration plugin_file workdir
   need mise
@@ -2173,7 +2187,13 @@ sync_integrations() {
       fi
       continue
     fi
-    run mise exec --cd "$workdir" -- pi install "$source"
+    run mise exec --cd "$workdir" -- pi install "$source" && continue
+    if pi_package_installed "$source" "$pi_list"; then
+      warn "could not update Pi package $source; keeping the installed copy"
+    else
+      warn "could not install Pi package $source; continuing with the remaining steps"
+      PI_PACKAGE_FAILURES+=("$source")
+    fi
   done < <(load_list "$REPO/packages/pi-packages.txt")
   sync_claude
   sync_opencode_settings
@@ -2616,6 +2636,7 @@ apply_layers() {
   if [[ -z "$only" || "$only" == tools ]]; then tools_layer "$mode"; fi
   if [[ -z "$only" || "$only" == integrations ]]; then sync_integrations; fi
   if [[ -z "$only" || "$only" == secrets ]] && [[ "$(platform)" != windows ]]; then secrets_layer; fi
+  check_pi_package_failures
 }
 
 cmd_init() {
@@ -2686,6 +2707,7 @@ cmd_update() {
   sync_integrations
   if [[ "$(platform)" != windows ]]; then secrets_layer; fi
   cmd_doctor
+  check_pi_package_failures
 }
 
 check_ok() { ok "$1"; }
