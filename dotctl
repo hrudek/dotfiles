@@ -1779,7 +1779,7 @@ DISK_CLEANUP_REPO_ROOTS=("$HOME/code" "$HOME/dotfiles" "$HOME/iac" "$HOME/rakazo
 # them themselves, need them complete, or keep configs and work files there
 # (iac-managed holds a mise.toml that mise tracks).
 DISK_CLEANUP_CACHE_KEEP=(mise uv pnpm ms-playwright corepack node/corepack node-gyp prisma t3code pi opencode
-  claude-cli-nodejs aube iac-managed iac-cleanup tristan-collect)
+  claude-cli-nodejs aube iac-managed iac-cleanup tristan-collect x86sim)
 # On disk because /tmp is a RAM-backed tmpfs with a per-user quota.
 CLAUDE_TMPDIR="$HOME/.cache/claude-tmp"
 DISK_CLEANUP_FAILURES=0
@@ -1863,10 +1863,11 @@ cmd_disk_cleanup() {
   fi
   if disk_cleanup_has mise; then disk_cleanup_step "mise cache" mise cache prune; fi
   if disk_cleanup_has uv; then disk_cleanup_step "uv cache" uv cache prune; fi
-  if disk_cleanup_has pnpm; then
+  # A mise shim is on PATH even when no global version is set, and then fails.
+  if (cd / && pnpm --version) >/dev/null 2>&1; then
     disk_cleanup_step "pnpm store" pnpm store prune
   elif [[ -d "${XDG_DATA_HOME:-$HOME/.local/share}/pnpm/store" ]] && disk_cleanup_has npx; then
-    # Projects bring pnpm through corepack or npx, so no pnpm may be on PATH.
+    # Projects bring pnpm through corepack or npx, so pnpm may not run here.
     disk_cleanup_step "pnpm store" npx --yes pnpm@latest store prune
   fi
   if disk_cleanup_has npm; then disk_cleanup_step "npm cache" npm cache verify; fi
