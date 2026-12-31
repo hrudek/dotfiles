@@ -74,6 +74,7 @@ agy = { version = "latest", minimum_release_age = "0s", auto_update = "1h" }
 claude = { version = "latest", minimum_release_age = "0s", auto_update = "1h" }
 codex = { version = "latest", minimum_release_age = "0s", auto_update = "1h" }
 copilot = { version = "latest", minimum_release_age = "0s", auto_update = "1h" }
+grok = { version = "latest", minimum_release_age = "0s", auto_update = "1h" }
 herdr = { version = "latest", minimum_release_age = "0s", auto_update = "1h" }
 opencode = { version = "latest", minimum_release_age = "0s", auto_update = "1h" }
 pi = { version = "latest", minimum_release_age = "0s", auto_update = "1h" }
