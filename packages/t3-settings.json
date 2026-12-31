@@ -4,6 +4,7 @@
     "codex": { "driver": "codex", "enabled": true },
     "opencode": { "driver": "opencode", "displayName": "OpenCode", "enabled": true },
     "antigravity": { "driver": "antigravity", "enabled": true },
+    "cursor": { "driver": "cursor", "enabled": true },
     "pi": { "driver": "pi", "enabled": false }
   }
 }
