@@ -784,28 +784,47 @@ ensure_omarchy_sleep_settings() {
   fi
 }
 
-ensure_fish_login_shell() {
-  local user fish_shell passwd_entry current_shell
+resolve_bash_shell() {
+  local candidate
+  for candidate in "$(command -v bash 2>/dev/null || true)" /usr/bin/bash /bin/bash; do
+    [[ -n "$candidate" && -x "$candidate" ]] || continue
+    if grep -Fxq "$candidate" /etc/shells 2>/dev/null; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+is_bash_login_shell() {
+  local login_shell="$1" bash_shell="$2"
+  [[ -n "$login_shell" && -n "$bash_shell" ]] || return 1
+  [[ "$login_shell" == "$bash_shell" ]] && return 0
+  [[ -x "$login_shell" && "$(readlink -f "$login_shell" 2>/dev/null || true)" == "$(readlink -f "$bash_shell" 2>/dev/null || true)" ]]
+}
+
+ensure_bash_login_shell() {
+  local user bash_shell passwd_entry current_shell
   user="$(id -un)"
-  fish_shell="$(command -v fish 2>/dev/null || true)"
-  if [[ -z "$fish_shell" ]]; then
-    $DRY_RUN || die "fish is missing after installing system prerequisites"
-    fish_shell=/usr/bin/fish
+  bash_shell="$(resolve_bash_shell || true)"
+  if [[ -z "$bash_shell" ]]; then
+    $DRY_RUN || die "bash is missing or not listed in /etc/shells"
+    bash_shell=/bin/bash
   fi
   passwd_entry="$(getent passwd "$user" 2>/dev/null || true)"
   [[ -n "$passwd_entry" ]] || die "cannot determine the passwd entry for $user"
   current_shell="${passwd_entry##*:}"
-  if [[ "$current_shell" == "$fish_shell" ]]; then
-    ok "Fish is the default login shell"
+  if is_bash_login_shell "$current_shell" "$bash_shell"; then
+    ok "Bash is the default login shell"
     return
   fi
-  if ! grep -Fxq "$fish_shell" /etc/shells 2>/dev/null; then
-    $DRY_RUN || die "$fish_shell is not listed in /etc/shells"
+  info "Setting Bash as the default login shell for $user"
+  run sudo chsh -s "$bash_shell" "$user"
+  if systemctl --user show-environment >/dev/null 2>&1; then
+    run systemctl --user set-environment "SHELL=$bash_shell"
   fi
-  info "Setting Fish as the default login shell for $user"
-  run sudo chsh -s "$fish_shell" "$user"
-  ok "Fish is configured as the default login shell; log out and back in to activate it"
-  todo "Log out and back in to make Fish your login shell"
+  ok "Bash is configured as the default login shell; log out and back in to activate it"
+  todo "Log out and back in to make Bash your login shell"
 }
 
 nixos_config_for_platform() {
@@ -965,6 +984,7 @@ system_layer() {
       apt_rex
       ensure_nix
       install_deadbolt "$mode"
+      ensure_bash_login_shell
       ;;
     debian)
       ubuntu_prerequisites
@@ -972,14 +992,14 @@ system_layer() {
       apt_rex
       ensure_nix
       install_deadbolt "$mode"
-      ensure_fish_login_shell
+      ensure_bash_login_shell
       ;;
     ubuntu-wsl)
       ubuntu_prerequisites
       apt_docker
       apt_rex
       ensure_nix
-      ensure_fish_login_shell
+      ensure_bash_login_shell
       ;;
     omarchy)
       omarchy_prerequisites
@@ -989,7 +1009,7 @@ system_layer() {
       ensure_docker_group
       ensure_omarchy_power_settings
       ensure_omarchy_sleep_settings
-      ensure_fish_login_shell
+      ensure_bash_login_shell
       ;;
     nixos|nixos-wsl)
       if [[ "$mode" == update ]]; then run sudo nix-channel --update; fi
@@ -2835,14 +2855,15 @@ doctor_git_identities() {
   fi
 }
 
-doctor_fish_login_shell() {
-  local login_shell
+doctor_bash_login_shell() {
+  local login_shell bash_shell
   login_shell="$(getent passwd "$(id -un)" 2>/dev/null || true)"
   login_shell="${login_shell##*:}"
-  if [[ "$login_shell" == "$(command -v fish 2>/dev/null || true)" ]]; then
-    check_ok "Fish is the default login shell"
+  bash_shell="$(resolve_bash_shell || command -v bash 2>/dev/null || true)"
+  if is_bash_login_shell "$login_shell" "$bash_shell"; then
+    check_ok "Bash is the default login shell"
   else
-    check_fail "Fish is not the default login shell"
+    check_fail "Bash is not the default login shell (currently ${login_shell:-unknown})"
   fi
 }
 
@@ -2929,11 +2950,10 @@ EOF
       done < <(ubuntu_package_files)
       check_cmd mise
       doctor_rex
+      doctor_bash_login_shell
       if [[ "$p" == ubuntu-wsl ]]; then
-        doctor_fish_login_shell
         doctor_herdr_wsl_bridge
       fi
-      [[ "$p" == debian ]] && doctor_fish_login_shell
       ;;
     omarchy)
       while IFS= read -r package; do
@@ -2957,11 +2977,12 @@ EOF
         if cmp -s "$sleep_source" "$sleep_target"; then check_ok "systemd sleep setting: $sleep_target"; else check_fail "systemd sleep setting differs or is missing: $sleep_target"; fi
       done
       if systemctl --user is-active --quiet hypridle.service 2>/dev/null; then check_ok "hypridle is running"; else check_fail "hypridle is not running"; fi
-      doctor_fish_login_shell
+      doctor_bash_login_shell
       ;;
     nixos|nixos-wsl)
       for package in git gh stow mise; do check_cmd "$package"; done
       check_cmd nixos-rebuild
+      doctor_bash_login_shell
       [[ "$p" == nixos-wsl ]] && doctor_herdr_wsl_bridge
       local expected_nixos_entrypoint current_nixos_entrypoint
       expected_nixos_entrypoint="$(nixos_entrypoint_content "$p")"

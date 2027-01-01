@@ -231,8 +231,8 @@ in
       "wheel"
       "libvirtd"
     ];
-    # Use zsh as the default login shell
-    shell = pkgs.fish;
+    # Use bash as the default login shell
+    shell = pkgs.bashInteractive;
   };
 
   # Install firefox.

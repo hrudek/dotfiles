@@ -31,13 +31,14 @@ repository. Hand-made `rex` APT files are replaced by the `dotctl-` ones. mise i
 installed with its official installer when absent, and upstream Nix is installed
 in multi-user daemon mode (or single-user when systemd is absent) with
 `nix-command` and `flakes` enabled.
-Zoxide is installed as a system package, and the managed Fish and Zsh configs
-activate its `z` command automatically in new shell sessions.
+Bash is set as the default login shell (Fish and its configuration remain
+installed for interactive use). Zoxide is installed as a system package, and
+the managed Fish and Zsh configs activate its `z` command automatically in new
+shell sessions.
 
 ### Debian and Raspberry Pi OS
 
-Bootstrap exactly as on Ubuntu, but Fish also becomes the default login shell
-(as on Ubuntu-WSL). Debian is detected from `ID=debian` in
+Bootstrap exactly as on Ubuntu. Debian is detected from `ID=debian` in
 `/etc/os-release`, which 64-bit Raspberry Pi OS also reports. It uses the same
 `packages/ubuntu-essential.txt` and Docker's official Debian APT repository;
 everything else matches bare-metal Ubuntu. 32-bit Raspberry Pi OS
@@ -52,7 +53,8 @@ what WSL needs on top of the Ubuntu setup:
 
 - `packages/ubuntu-wsl.txt` (currently only `xclip`, which Pi and Doom use to
   read the Windows clipboard through WSLg)
-- Fish as the default login shell (takes effect in the next WSL session)
+- Bash as the default login shell (takes effect in the next WSL session; Fish
+  and its configuration remain installed for interactive use)
 - `packages/stow-ubuntu-wsl.txt` instead of the common selection, so desktop
   configs (i3, i3status, Polybar, Rofi, Flameshot, Ghostty) are not linked;
   previously linked ones are unstowed
@@ -69,8 +71,9 @@ bash ~/dotfiles/dotctl init
 ```
 
 Only missing packages from `packages/omarchy-essential.txt` are installed with
-Omarchy's package command. Fish is set as the user's default login shell; the
-new shell takes effect after logging out and back in. The existing system
+Omarchy's package command. Bash is set as the user's default login shell (Fish
+and its configuration remain installed for interactive use); the new shell takes
+effect after logging out and back in. The existing system
 `mise` is reused, and the shared mise declaration installs the complete
 development toolset, including Pi. The Omarchy setup installs Ghostty and
 applies the repository's Ghostty, Hyprland, and Omarchy shell configurations.

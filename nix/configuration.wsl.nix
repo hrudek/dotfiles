@@ -54,7 +54,7 @@ in
       "wheel"
       "docker"
     ];
-    shell = pkgs.fish;
+    shell = pkgs.bashInteractive;
   };
 
   nixpkgs.config.allowUnfree = true;
