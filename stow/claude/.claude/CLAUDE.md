@@ -1,4 +1,2 @@
-<!-- Shared global agent rules, maintained once for Pi and Claude Code. -->
+<!-- Shared global agent rules -->
 @~/.pi/agent/AGENTS.md
-
-In Claude Code, "codemode" refers to Code Mode: the REPL tool.
